@@ -1,8 +1,8 @@
 package ssh
 
 import (
-	"path/filepath"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
