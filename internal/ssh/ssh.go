@@ -148,6 +148,12 @@ func SetKeyPermissions(keyPath string) error {
 		}
 	}
 
+	if platform.IsWindows() {
+		// chmod is meaningless on Windows; OpenSSH checks the ACL instead.
+		// Best effort: the key itself is still usable if icacls fails.
+		_ = restrictWindowsKeyACL(keyPath)
+	}
+
 	// Set public key permissions (644) if exists
 	pubPath := keyPath + ".pub"
 	if platform.FileExists(pubPath) {
@@ -170,6 +176,12 @@ func EnsureKeyPermissions(keyPath string) (bool, error) {
 	info, err := os.Stat(keyPath)
 	if err != nil {
 		return false, fmt.Errorf("cannot access key: %w", err)
+	}
+
+	if platform.IsWindows() {
+		// Unix mode bits are synthetic on Windows (always 0666/0444), so
+		// they can't tell whether the key is protected; fix the ACL instead.
+		return false, restrictWindowsKeyACL(keyPath)
 	}
 
 	// Get current permissions

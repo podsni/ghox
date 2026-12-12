@@ -98,7 +98,7 @@ func TestSwitchKeepsGitLabSubgroupsInRemote(t *testing.T) {
 		t.Errorf("user.name = %q", got)
 	}
 	sshConfig, _ := os.ReadFile(filepath.Join(home, ".ssh", "config"))
-	if !strings.Contains(string(sshConfig), "Host gitlab.com") || !strings.Contains(string(sshConfig), keyPath) {
+	if !strings.Contains(string(sshConfig), "Host gitlab.com") || !strings.Contains(string(sshConfig), filepath.ToSlash(keyPath)) {
 		t.Errorf("ssh config not written:\n%s", sshConfig)
 	}
 	if len(cfg.ActivityLog) != 1 || cfg.ActivityLog[0].RepoPath != "group/sub/repo" {

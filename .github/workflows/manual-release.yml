@@ -49,7 +49,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # Current stable Go: Go 1.21 darwin binaries are rejected by
+          # recent macOS dyld (missing LC_UUID)
+          go-version: stable
 
       - name: Test
         run: |

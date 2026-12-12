@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"path/filepath"
 	"os"
 	"strings"
 	"testing"
@@ -114,8 +115,10 @@ func TestRemoveHostBlocks(t *testing.T) {
 }
 
 func TestBuildHostBlockQuotesPathsWithSpaces(t *testing.T) {
-	block := buildHostBlock("h", "C:\\Users\\Jane Doe\\.ssh\\id", "github.com")
-	if !strings.Contains(block, `IdentityFile "C:\Users\Jane Doe\.ssh\id"`) {
+	keyPath := filepath.Join("C:", "Users", "Jane Doe", ".ssh", "id")
+	block := buildHostBlock("h", keyPath, "github.com")
+	// Windows paths are written with forward slashes (OpenSSH accepts them)
+	if !strings.Contains(block, `IdentityFile "`+filepath.ToSlash(keyPath)+`"`) {
 		t.Errorf("path with spaces must be quoted:\n%s", block)
 	}
 	if !strings.Contains(buildHostBlock("h", "~/.ssh/id", "x"), "IdentityFile ~/.ssh/id\n") {

@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"runtime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,9 @@ func TestImportKeyCopiesWithPrivatePermissions(t *testing.T) {
 	data, _ := os.ReadFile(dst)
 	if string(data) != fakeKey {
 		t.Errorf("copied content differs: %q", data)
+	}
+	if runtime.GOOS == "windows" {
+		return // Windows has no Unix mode bits; the ACL is set with icacls
 	}
 	info, _ := os.Stat(dst)
 	if info.Mode().Perm() != 0600 {

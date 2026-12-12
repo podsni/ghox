@@ -21,10 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Current stable Go: binaries from Go 1.21 lack LC_UUID and are killed
+      # by dyld on recent macOS. go.mod's minimum is checked by min-go below.
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
 
       - name: Vet
         run: go vet ./...
@@ -44,6 +46,19 @@ jobs:
           ./ghox-smoke --version
           ./ghox-smoke --help > /dev/null
 
+  min-go:
+    name: Minimum Go version (go.mod)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - run: go vet ./... && go test -count=1 ./...
+
   build:
     name: Cross-compile
     runs-on: ubuntu-latest
@@ -54,7 +69,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
 
       - name: Vet for every target
         run: |
