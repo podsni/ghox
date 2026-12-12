@@ -160,13 +160,20 @@ download_and_install() {
 }
 
 verify_installation() {
-    if command -v ghox &> /dev/null; then
-        local installed_version=$("${INSTALL_DIR}/${BINARY_NAME}" --version 2>/dev/null || echo "unknown")
+    local installed="${INSTALL_DIR}/${BINARY_NAME}"
+    if [ -x "$installed" ]; then
+        local installed_version=$("$installed" --version 2>/dev/null || echo "unknown")
         success "GHOX installed successfully!"
         echo ""
         echo "  Version: ${installed_version}"
-        echo "  Location: $(which ghox)"
+        echo "  Location: ${installed}"
         echo ""
+        local on_path=$(command -v ghox 2>/dev/null || true)
+        if [ -z "$on_path" ]; then
+            warn "${INSTALL_DIR} is not in your PATH; add it to run 'ghox' directly"
+        elif [ "$on_path" != "$installed" ]; then
+            warn "'ghox' on your PATH is ${on_path}, not the copy just installed; remove it or reorder PATH"
+        fi
         echo "Run 'ghox --help' to get started."
         echo ""
         echo "To update GHOX later, run: ghox update"
@@ -175,8 +182,7 @@ verify_installation() {
             warn "An older 'ghex' binary is still installed at $(which ghex); GHEX has been renamed to GHOX."
         fi
     else
-        warn "Installation completed but 'ghox' not found in PATH"
-        echo "You may need to add ${INSTALL_DIR} to your PATH"
+        warn "Installation completed but ${installed} is missing or not executable"
     fi
 }
 
