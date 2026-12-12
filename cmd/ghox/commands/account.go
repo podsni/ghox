@@ -5,11 +5,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/account"
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/ssh"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/account"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/ssh"
+	"github.com/podsni/ghox/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -57,7 +57,7 @@ func NewAddCmd() *cobra.Command {
 		Use:   "add",
 		Short: "Add a new account",
 		Run: func(cmd *cobra.Command, args []string) {
-			cfg, _ := config.Load()
+			cfg := loadConfigOrExit()
 			runAddAccount(cfg)
 		},
 	}
@@ -70,8 +70,8 @@ func NewRemoveCmd() *cobra.Command {
 		Short: "Remove an account",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			cfg, _ := config.Load()
-			runRemoveAccount(cfg)
+			cfg := loadConfigOrExit()
+			runRemoveAccount(cfg, args...)
 		},
 	}
 }
@@ -83,18 +83,18 @@ func NewEditCmd() *cobra.Command {
 		Short: "Edit an account",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			cfg, _ := config.Load()
-			runEditAccount(cfg)
+			cfg := loadConfigOrExit()
+			runEditAccount(cfg, args...)
 		},
 	}
 }
 
 func runStatus() {
-	cfg, _ := config.Load()
+	cfg := loadConfigOrExit()
 	cwd, _ := os.Getwd()
 
 	if !git.IsGitRepo(cwd) {
-		ui.ShowError("Not in a git repository")
+		showFailure("Not in a git repository")
 		return
 	}
 
@@ -103,7 +103,7 @@ func runStatus() {
 	ui.ShowSeparator()
 
 	manager := account.NewManager(cfg)
-	
+
 	// Use enhanced detection with scoring
 	matchScore, _ := manager.DetectActiveWithScore(cwd)
 	remoteInfo, _ := account.GetRemoteInfo(cwd)
@@ -149,7 +149,7 @@ func runStatus() {
 func runList() {
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
@@ -184,13 +184,13 @@ func runList() {
 func runSwitch() {
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
 	cwd, _ := os.Getwd()
 	if !git.IsGitRepo(cwd) {
-		ui.ShowError("Not in a git repository")
+		showFailure("Not in a git repository")
 		return
 	}
 
@@ -235,7 +235,7 @@ func runSwitch() {
 	// Run interactive selector
 	idx, err := ui.RunSelector("Select Account (↑/k ↓/j to navigate, enter/l to select)", items)
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Selection error: %v", err))
+		showFailure(fmt.Sprintf("Selection error: %v", err))
 		return
 	}
 
@@ -251,7 +251,7 @@ func runSwitch() {
 	if acc.SSH != nil && acc.Token != nil {
 		methodStr, err := ui.SelectMethodInteractive(acc.SSH != nil, acc.Token != nil)
 		if err != nil {
-			ui.ShowError(fmt.Sprintf("Selection error: %v", err))
+			showFailure(fmt.Sprintf("Selection error: %v", err))
 			return
 		}
 		if methodStr == "" {
@@ -266,7 +266,7 @@ func runSwitch() {
 	}
 
 	if err := manager.Switch(acc.Name, method, cwd); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to switch account: %v", err))
+		showFailure(fmt.Sprintf("Failed to switch account: %v", err))
 		return
 	}
 
@@ -280,20 +280,20 @@ func runSwitch() {
 func runSwitchTo(accountName string) {
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
 	cwd, _ := os.Getwd()
 	if !git.IsGitRepo(cwd) {
-		ui.ShowError("Not in a git repository")
+		showFailure("Not in a git repository")
 		return
 	}
 
 	manager := account.NewManager(cfg)
 	acc := manager.Find(accountName)
 	if acc == nil {
-		ui.ShowError(fmt.Sprintf("Account '%s' not found", accountName))
+		showFailure(fmt.Sprintf("Account '%s' not found", accountName))
 		return
 	}
 
@@ -303,7 +303,7 @@ func runSwitchTo(accountName string) {
 	}
 
 	if err := manager.Switch(acc.Name, method, cwd); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to switch account: %v", err))
+		showFailure(fmt.Sprintf("Failed to switch account: %v", err))
 		return
 	}
 
@@ -317,16 +317,16 @@ func runSwitchTo(accountName string) {
 func runAddAccount(cfg *config.AppConfig) {
 	ui.ShowSection("Add Account")
 
-	name := ui.Prompt("Account label (e.g., work, personal)")
+	name := strings.TrimSpace(ui.Prompt("Account label (e.g., work, personal)"))
 	if name == "" {
-		ui.ShowError("Account name is required")
+		showFailure("Account name is required")
 		return
 	}
 
 	// Validate for duplicate name early
 	validator := account.NewDuplicateValidator(cfg.Accounts)
 	if validator.CheckNameDuplicate(name) {
-		ui.ShowError(fmt.Sprintf("Account with name '%s' already exists", name))
+		showFailure(fmt.Sprintf("Account with name '%s' already exists", name))
 		return
 	}
 
@@ -345,7 +345,7 @@ func runAddAccount(cfg *config.AppConfig) {
 
 	platformIdx, err := ui.RunSelector("Select Platform", platformItems)
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Selection error: %v", err))
+		showFailure(fmt.Sprintf("Selection error: %v", err))
 		return
 	}
 	if platformIdx < 0 {
@@ -359,6 +359,10 @@ func runAddAccount(cfg *config.AppConfig) {
 	customDomain := ""
 	if platformType == account.PlatformGitea || platformType == account.PlatformOther {
 		customDomain = ui.Prompt("Custom domain (e.g., git.company.com)")
+		if customDomain == "" {
+			showFailure("A custom domain is required for this platform")
+			return
+		}
 	}
 
 	// Interactive method selection
@@ -370,7 +374,7 @@ func runAddAccount(cfg *config.AppConfig) {
 
 	methodIdx, err := ui.RunSelector("Select Authentication Method", methodItems)
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Selection error: %v", err))
+		showFailure(fmt.Sprintf("Selection error: %v", err))
 		return
 	}
 	if methodIdx < 0 {
@@ -408,9 +412,17 @@ func runAddAccount(cfg *config.AppConfig) {
 			}
 
 			keyIdx, err := ui.RunSelector("Select SSH Key", keyItems)
-			if err == nil && keyIdx >= 0 {
+			if err != nil {
+				showFailure(fmt.Sprintf("Selection error: %v", err))
+				return
+			}
+			if keyIdx < 0 {
+				ui.ShowInfo("Cancelled")
+				return
+			}
+			{
 				selectedKey := keyItems[keyIdx].Value
-				
+
 				// Check for SSH key duplicate
 				if selectedKey != "__custom__" {
 					if conflictAcc := validator.CheckSSHKeyDuplicate(selectedKey); conflictAcc != nil {
@@ -421,7 +433,7 @@ func runAddAccount(cfg *config.AppConfig) {
 						}
 					}
 				}
-				
+
 				if selectedKey == "__custom__" {
 					acc.SSH = &config.SshConfig{
 						KeyPath:   ui.PromptWithDefault("SSH key path", fmt.Sprintf("~/.ssh/id_ed25519_%s", name)),
@@ -444,18 +456,26 @@ func runAddAccount(cfg *config.AppConfig) {
 
 	if methodChoice == "2" || methodChoice == "3" {
 		username := ui.Prompt(fmt.Sprintf("%s username", account.GetPlatformName(platformType)))
-		
+		if username == "" {
+			showFailure("Username is required for token authentication")
+			return
+		}
+
 		// Check for token username duplicate
 		if conflictAcc := validator.CheckTokenDuplicate(username, platformType); conflictAcc != nil {
-			ui.ShowWarning(fmt.Sprintf("Token username '%s' is already used by account '%s' on %s", 
+			ui.ShowWarning(fmt.Sprintf("Token username '%s' is already used by account '%s' on %s",
 				username, conflictAcc.Name, platformType))
 			if !ui.Confirm("Continue anyway?") {
 				ui.ShowInfo("Cancelled")
 				return
 			}
 		}
-		
+
 		token := ui.PromptPassword("Personal Access Token")
+		if token == "" {
+			showFailure("Token is required for token authentication")
+			return
+		}
 		acc.Token = &config.TokenConfig{
 			Username: username,
 			Token:    token,
@@ -465,26 +485,38 @@ func runAddAccount(cfg *config.AppConfig) {
 	// Check for email duplicate
 	if gitEmail != "" {
 		if conflictAcc := validator.CheckEmailDuplicate(gitEmail, platformType); conflictAcc != nil {
-			ui.ShowWarning(fmt.Sprintf("Email '%s' is already used by account '%s' on %s", 
+			ui.ShowWarning(fmt.Sprintf("Email '%s' is already used by account '%s' on %s",
 				gitEmail, conflictAcc.Name, platformType))
 		}
 	}
 
 	manager := account.NewManager(cfg)
 	if err := manager.Add(acc); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to add account: %v", err))
+		showFailure(fmt.Sprintf("Failed to add account: %v", err))
 		return
 	}
 
 	if err := config.Save(cfg); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to save config: %v", err))
+		showFailure(fmt.Sprintf("Failed to save config: %v", err))
 		return
 	}
 
 	ui.ShowSuccess(fmt.Sprintf("Account '%s' added successfully", name))
 }
 
-func runEditAccount(cfg *config.AppConfig) {
+// findAccountIndex returns the index of the account with the given name
+// (case-insensitive), or -1.
+func findAccountIndex(cfg *config.AppConfig, name string) int {
+	for i, acc := range cfg.Accounts {
+		if strings.EqualFold(acc.Name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+// runEditAccount edits an account; an optional account name skips the selector.
+func runEditAccount(cfg *config.AppConfig, preselect ...string) {
 	if len(cfg.Accounts) == 0 {
 		ui.ShowWarning("No accounts to edit")
 		return
@@ -504,32 +536,51 @@ func runEditAccount(cfg *config.AppConfig) {
 		}
 	}
 
-	idx, err := ui.RunSelector("Select Account to Edit", items)
-	if err != nil {
-		ui.ShowError(fmt.Sprintf("Selection error: %v", err))
-		return
-	}
-	if idx < 0 {
-		ui.ShowInfo("Cancelled")
-		return
+	idx := -1
+	if len(preselect) > 0 && preselect[0] != "" {
+		if idx = findAccountIndex(cfg, preselect[0]); idx < 0 {
+			showFailure(fmt.Sprintf("Account '%s' not found", preselect[0]))
+			return
+		}
+	} else {
+		var err error
+		idx, err = ui.RunSelector("Select Account to Edit", items)
+		if err != nil {
+			showFailure(fmt.Sprintf("Selection error: %v", err))
+			return
+		}
+		if idx < 0 {
+			ui.ShowInfo("Cancelled")
+			return
+		}
 	}
 
 	acc := &cfg.Accounts[idx]
 
 	fmt.Println()
-	acc.Name = ui.PromptWithDefault("Account label", acc.Name)
+	newName := strings.TrimSpace(ui.PromptWithDefault("Account label", acc.Name))
+	if newName == "" {
+		showFailure("Account name is required")
+		return
+	}
+	if !strings.EqualFold(newName, acc.Name) && findAccountIndex(cfg, newName) >= 0 {
+		showFailure(fmt.Sprintf("Account with name '%s' already exists", newName))
+		return
+	}
+	acc.Name = newName
 	acc.GitUserName = ui.PromptWithDefault("Git user.name", acc.GitUserName)
 	acc.GitEmail = ui.PromptWithDefault("Git user.email", acc.GitEmail)
 
 	if err := config.Save(cfg); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to save config: %v", err))
+		showFailure(fmt.Sprintf("Failed to save config: %v", err))
 		return
 	}
 
 	ui.ShowSuccess(fmt.Sprintf("Account '%s' updated", acc.Name))
 }
 
-func runRemoveAccount(cfg *config.AppConfig) {
+// runRemoveAccount removes an account; an optional account name skips the selector.
+func runRemoveAccount(cfg *config.AppConfig, preselect ...string) {
 	if len(cfg.Accounts) == 0 {
 		ui.ShowWarning("No accounts to remove")
 		return
@@ -549,14 +600,23 @@ func runRemoveAccount(cfg *config.AppConfig) {
 		}
 	}
 
-	idx, err := ui.RunSelector("Select Account to Remove", items)
-	if err != nil {
-		ui.ShowError(fmt.Sprintf("Selection error: %v", err))
-		return
-	}
-	if idx < 0 {
-		ui.ShowInfo("Cancelled")
-		return
+	idx := -1
+	if len(preselect) > 0 && preselect[0] != "" {
+		if idx = findAccountIndex(cfg, preselect[0]); idx < 0 {
+			showFailure(fmt.Sprintf("Account '%s' not found", preselect[0]))
+			return
+		}
+	} else {
+		var err error
+		idx, err = ui.RunSelector("Select Account to Remove", items)
+		if err != nil {
+			showFailure(fmt.Sprintf("Selection error: %v", err))
+			return
+		}
+		if idx < 0 {
+			ui.ShowInfo("Cancelled")
+			return
+		}
 	}
 
 	acc := cfg.Accounts[idx]
@@ -568,12 +628,12 @@ func runRemoveAccount(cfg *config.AppConfig) {
 
 	manager := account.NewManager(cfg)
 	if err := manager.Remove(acc.Name); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to remove account: %v", err))
+		showFailure(fmt.Sprintf("Failed to remove account: %v", err))
 		return
 	}
 
 	if err := config.Save(cfg); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to save config: %v", err))
+		showFailure(fmt.Sprintf("Failed to save config: %v", err))
 		return
 	}
 

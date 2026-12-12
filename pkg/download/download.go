@@ -3,14 +3,17 @@ package download
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	neturl "net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/dwirx/ghex/internal/platform"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/platform"
+	"github.com/podsni/ghox/internal/ui"
 )
 
 // Options configures download behavior
@@ -30,17 +33,26 @@ type Options struct {
 func DefaultOptions() Options {
 	return Options{
 		FollowRedirects: true,
-		UserAgent:       "ghe/1.0",
+		UserAgent:       "ghox",
 		Timeout:         30 * time.Second,
 	}
 }
 
-// FromURL downloads a file from a URL
+// defaultHeaderTimeout is how long to wait for the server to start responding
+const defaultHeaderTimeout = 30 * time.Second
+
+// FromURL downloads a file from a URL.
+// opts.Timeout bounds the connection and the wait for response headers; the
+// body transfer itself is never cut off while data keeps flowing, so large
+// files can be downloaded on slow links.
 func FromURL(url string, opts Options) error {
-	// Create HTTP client
-	client := &http.Client{
-		Timeout: opts.Timeout,
+	headerTimeout := opts.Timeout
+	if headerTimeout <= 0 {
+		headerTimeout = defaultHeaderTimeout
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = headerTimeout
+	client := &http.Client{Transport: transport}
 
 	if !opts.FollowRedirects {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -75,7 +87,7 @@ func FromURL(url string, opts Options) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return fmt.Errorf("HTTP %s", resp.Status)
 	}
 
 	// Determine output filename
@@ -104,12 +116,15 @@ func FromURL(url string, opts Options) error {
 		return fmt.Errorf("file already exists: %s (use --overwrite to replace)", outputPath)
 	}
 
-	// Create output file
-	out, err := os.Create(outputPath)
+	// Download into a temporary file next to the target and move it into
+	// place when complete, so a failed download never leaves a partial file
+	// (or destroys an existing one).
+	out, err := os.CreateTemp(filepath.Dir(outputPath), ".ghox-download-*")
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
-	defer out.Close()
+	tmpName := out.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
 
 	// Download with progress
 	var reader io.Reader = resp.Body
@@ -122,7 +137,21 @@ func FromURL(url string, opts Options) error {
 
 	written, err := io.Copy(out, reader)
 	if err != nil {
+		out.Close()
+		cleanup()
 		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := os.Chmod(tmpName, 0644); err != nil && !platform.IsWindows() {
+		cleanup()
+		return fmt.Errorf("failed to set file permissions: %w", err)
+	}
+	if err := os.Rename(tmpName, outputPath); err != nil {
+		cleanup()
+		return fmt.Errorf("failed to save file: %w", err)
 	}
 
 	if opts.ShowProgress {
@@ -133,18 +162,28 @@ func FromURL(url string, opts Options) error {
 	return nil
 }
 
-// getFilenameFromURL extracts filename from URL
-func getFilenameFromURL(url string) string {
-	parts := strings.Split(url, "/")
-	if len(parts) > 0 {
-		filename := parts[len(parts)-1]
-		// Remove query string
-		if idx := strings.Index(filename, "?"); idx != -1 {
-			filename = filename[:idx]
-		}
-		return filename
+// sanitizeFilename reduces a name taken from a URL or a server header to a
+// plain file name: no directories, so a hostile server can't write outside
+// the target directory with names like "../../.bashrc".
+func sanitizeFilename(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = path.Base(name)
+	if name == "." || name == ".." || name == "/" {
+		return ""
 	}
-	return ""
+	return name
+}
+
+// getFilenameFromURL extracts filename from URL
+func getFilenameFromURL(rawURL string) string {
+	u, err := neturl.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	if u.Path == "" || strings.HasSuffix(u.Path, "/") {
+		return ""
+	}
+	return sanitizeFilename(u.Path)
 }
 
 // getFilenameFromHeader extracts filename from Content-Disposition header
@@ -153,16 +192,11 @@ func getFilenameFromHeader(header string) string {
 		return ""
 	}
 	// Parse Content-Disposition: attachment; filename="example.pdf"
-	parts := strings.Split(header, ";")
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "filename=") {
-			filename := strings.TrimPrefix(part, "filename=")
-			filename = strings.Trim(filename, `"'`)
-			return filename
-		}
+	_, params, err := mime.ParseMediaType(header)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return sanitizeFilename(params["filename"])
 }
 
 // progressReader wraps a reader to show download progress
@@ -185,10 +219,15 @@ func (pr *progressReader) Read(p []byte) (int, error) {
 
 // Multiple downloads multiple files from URLs
 func Multiple(urls []string, opts Options) error {
+	failed := 0
 	for _, url := range urls {
 		if err := FromURL(url, opts); err != nil {
 			ui.ShowError(fmt.Sprintf("Failed to download %s: %v", url, err))
+			failed++
 		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d downloads failed", failed, len(urls))
 	}
 	return nil
 }

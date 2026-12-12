@@ -58,7 +58,6 @@ func VerifyChecksum(filePath string, expectedChecksum string) error {
 	return nil
 }
 
-
 // ChecksumEntry represents a single entry in a checksums file
 type ChecksumEntry struct {
 	Checksum string

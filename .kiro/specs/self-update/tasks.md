@@ -119,7 +119,7 @@
 
 - [ ] 9. Implement CLI update command
   - [ ] 9.1 Create update command with flags
-    - Create `cmd/ghex/commands/update.go` with cobra command
+    - Create `cmd/ghox/commands/update.go` with cobra command
     - Implement `--check` flag for checking updates only
     - Implement `--changelog` flag for showing release notes
     - Implement `--rollback` flag for restoring previous version
@@ -127,7 +127,7 @@
     - Add progress indicator during download using existing UI components
     - _Requirements: 1.1, 1.3, 2.2, 2.5, 3.2, 5.2_
   - [ ] 9.2 Register update command in root
-    - Add `NewUpdateCmd()` to root command in `cmd/ghex/commands/root.go`
+    - Add `NewUpdateCmd()` to root command in `cmd/ghox/commands/root.go`
     - _Requirements: 1.1_
 
 - [ ] 10. Implement permission handling

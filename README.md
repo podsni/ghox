@@ -1,26 +1,28 @@
-# 🎯 GHEX - Beautiful GitHub Account Switcher & Universal Downloader
+# 🎯 GHOX - Beautiful GitHub Account Switcher & Universal Downloader
 
 [![Go](https://img.shields.io/badge/Go-1.21+-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://go.dev)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/dwirx/ghex?style=for-the-badge)](https://github.com/dwirx/ghex/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/dwirx/ghex/ci.yml?style=for-the-badge&label=CI)](https://github.com/dwirx/ghex/actions)
+[![Release](https://img.shields.io/github/v/release/podsni/ghox?style=for-the-badge)](https://github.com/podsni/ghox/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/podsni/ghox/ci.yml?style=for-the-badge&label=CI)](https://github.com/podsni/ghox/actions)
 
 *✨ A beautiful, interactive CLI tool for seamlessly managing multiple GitHub accounts per repository with universal download capabilities*
+
+> **Renamed:** this project was previously called `ghex` (and its config lived in `~/.config/ghe`). On first run `ghox` automatically migrates an existing `ghe`/`github-switch` config to `~/.config/ghox`; the old files are left untouched. Remove the old `ghex` binary manually if you still have it.
 
 ## 🚀 Quick Start
 
 ```bash
 # Start interactive mode
-ghex
+ghox
 
 # Clone repository with account selection
-ghex https://github.com/user/repo.git
+ghox https://github.com/user/repo.git
 
 # Download any file
-ghex dlx https://example.com/file.zip
+ghox dlx https://example.com/file.zip
 
 # Check version
-ghex version
+ghox version
 ```
 
 ## 📦 Installation
@@ -29,50 +31,52 @@ ghex version
 
 **Linux/macOS:**
 ```bash
-curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
 ```
+
+Both installers verify the archive against `checksums.txt` from the release. Set `GHOX_INSTALL_DIR` to change the install location (default: `/usr/local/bin`, falling back to `~/.local/bin` without sudo; `%LOCALAPPDATA%\ghox` on Windows, which is added to your user PATH).
 
 ### Manual Download
 
-Download from [GitHub Releases](https://github.com/dwirx/ghex/releases):
+Download from [GitHub Releases](https://github.com/podsni/ghox/releases):
 
 | Platform | Architecture | Download |
 |----------|--------------|----------|
-| Linux | x64 | `ghex-linux-amd64.tar.gz` |
-| Linux | ARM64 | `ghex-linux-arm64.tar.gz` |
-| macOS | Intel | `ghex-darwin-amd64.tar.gz` |
-| macOS | Apple Silicon | `ghex-darwin-arm64.tar.gz` |
-| Windows | x64 | `ghex-windows-amd64.zip` |
-| Windows | ARM64 | `ghex-windows-arm64.zip` |
+| Linux | x64 | `ghox-linux-amd64.tar.gz` |
+| Linux | ARM64 | `ghox-linux-arm64.tar.gz` |
+| macOS | Intel | `ghox-darwin-amd64.tar.gz` |
+| macOS | Apple Silicon | `ghox-darwin-arm64.tar.gz` |
+| Windows | x64 | `ghox-windows-amd64.zip` |
+| Windows | ARM64 | `ghox-windows-arm64.zip` |
 
 **Linux/macOS Manual Install:**
 ```bash
 # Download (replace with your platform)
-curl -LO https://github.com/dwirx/ghex/releases/latest/download/ghex-linux-amd64.tar.gz
+curl -LO https://github.com/podsni/ghox/releases/latest/download/ghox-linux-amd64.tar.gz
 
 # Extract
-tar -xzf ghex-linux-amd64.tar.gz
+tar -xzf ghox-linux-amd64.tar.gz
 
 # Install
-sudo mv ghex-linux-amd64 /usr/local/bin/ghex
-chmod +x /usr/local/bin/ghex
+sudo mv ghox-linux-amd64 /usr/local/bin/ghox
+chmod +x /usr/local/bin/ghox
 ```
 
 **Windows Manual Install:**
-1. Download `ghex-windows-amd64.zip` from releases
-2. Extract to a folder (e.g., `C:\Program Files\ghex`)
+1. Download `ghox-windows-amd64.zip` from releases
+2. Extract to a folder (e.g., `C:\Program Files\ghox`)
 3. Add the folder to your PATH environment variable
 
 ### From Source
 
 ```bash
-git clone https://github.com/dwirx/ghex.git
-cd ghex
+git clone https://github.com/podsni/ghox.git
+cd ghox
 make build
 sudo make install
 ```
@@ -80,17 +84,17 @@ sudo make install
 ### Verify Installation
 
 ```bash
-ghex version
+ghox version
 ```
 
-### Update GHEX
+### Update GHOX
 
 ```bash
 # Update to latest version
-ghex update
+ghox update
 
 # Check for updates without installing
-ghex update --check
+ghox update --check
 ```
 
 ### Uninstall
@@ -98,42 +102,42 @@ ghex update --check
 **Using CLI (Recommended):**
 ```bash
 # Uninstall with confirmation
-ghex uninstall
+ghox uninstall
 
 # Uninstall and remove config files
-ghex uninstall --purge
+ghox uninstall --purge
 
 # Uninstall without confirmation
-ghex uninstall --force
+ghox uninstall --force
 ```
 
 **Using Scripts:**
 
 Linux/macOS:
 ```bash
-curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/uninstall.sh | bash
 
 # With options
-curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/uninstall.sh | bash -s -- --purge
+curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/uninstall.sh | bash -s -- --purge
 ```
 
 Windows (PowerShell):
 ```powershell
-iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/uninstall.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/uninstall.ps1 | iex
 ```
 
 **Manual Uninstall:**
 
 Linux/macOS:
 ```bash
-sudo rm /usr/local/bin/ghex
-rm -rf ~/.config/ghe
+sudo rm /usr/local/bin/ghox
+rm -rf ~/.config/ghox
 ```
 
 Windows:
-1. Delete `%LOCALAPPDATA%\ghex` folder
+1. Delete `%LOCALAPPDATA%\ghox` folder
 2. Remove the folder from PATH environment variable
-3. Optionally delete `%APPDATA%\ghe` for config files
+3. Optionally delete `%APPDATA%\ghox` for config files
 
 ## 🌟 Features
 
@@ -164,86 +168,86 @@ Windows:
 
 ### Interactive Mode
 ```bash
-ghex              # Start interactive menu
+ghox              # Start interactive menu
 ```
 
 ### Account Management
 ```bash
-ghex list         # List all accounts
-ghex status       # Show current repo status
-ghex switch       # Switch account for current repo
-ghex switch work  # Switch to specific account
-ghex add          # Add new account
-ghex edit         # Edit account
-ghex remove       # Remove account
-ghex health       # Check health of all accounts
-ghex log          # View activity log
+ghox list         # List all accounts
+ghox status       # Show current repo status
+ghox switch       # Switch account for current repo
+ghox switch work  # Switch to specific account
+ghox add          # Add new account
+ghox edit         # Edit account
+ghox remove       # Remove account
+ghox health       # Check health of all accounts
+ghox log          # View activity log
 ```
 
 ### SSH Management
 ```bash
-ghex ssh              # SSH management menu
-ghex ssh generate     # Generate new SSH key
-ghex ssh import       # Import existing SSH key
-ghex ssh test         # Test SSH connection
-ghex ssh global       # Switch SSH globally
-ghex ssh list         # List SSH keys
-ghex global-ssh       # Quick switch SSH globally
-ghex test             # Test connection (SSH/Token)
+ghox ssh              # SSH management menu
+ghox ssh generate     # Generate new SSH key
+ghox ssh import       # Import existing SSH key
+ghox ssh test         # Test SSH connection
+ghox ssh global       # Switch SSH globally
+ghox ssh list         # List SSH keys
+ghox global-ssh       # Quick switch SSH globally
+ghox test             # Test connection (SSH/Token)
 ```
 
 ### Download (dlx)
 ```bash
 # Download any file
-ghex dlx https://example.com/file.zip
-ghex dlx -o myfile.zip https://example.com/file.zip
-ghex dlx -d ./downloads https://example.com/file.zip
+ghox dlx https://example.com/file.zip
+ghox dlx -o myfile.zip https://example.com/file.zip
+ghox dlx -d ./downloads https://example.com/file.zip
 
 # Download from Git repository
-ghex dlx file https://github.com/user/repo/blob/main/README.md
-ghex dlx dir https://github.com/user/repo/tree/main/src
-ghex dlx release https://github.com/user/repo
+ghox dlx file https://github.com/user/repo/blob/main/README.md
+ghox dlx dir https://github.com/user/repo/tree/main/src
+ghox dlx release https://github.com/user/repo
 
 # Download from URL list
-ghex dlx list urls.txt
+ghox dlx list urls.txt
 ```
 
 ### Git Shortcuts
 ```bash
-ghex gs           # git status
-ghex gb           # git branch
-ghex gba          # git branch -a
-ghex gbr          # git branch -r
-ghex gf           # git fetch origin
-ghex gp           # git pull
-ghex gpr          # git pull --rebase
-ghex gco main     # git checkout main
-ghex gcb feature  # git checkout -b feature
-ghex gl           # git log --oneline
-ghex gd           # git diff
-ghex gds          # git diff --staged
-ghex gst          # git stash
-ghex gstp         # git stash pop
-ghex greset       # git reset HEAD
-ghex shove "msg"  # git add, commit, push
-ghex shovenc "msg"# git add, commit, push (no confirm)
+ghox gs           # git status
+ghox gb           # git branch
+ghox gba          # git branch -a
+ghox gbr          # git branch -r
+ghox gf           # git fetch origin
+ghox gp           # git pull
+ghox gpr          # git pull --rebase
+ghox gco main     # git checkout main
+ghox gcb feature  # git checkout -b feature
+ghox gl           # git log --oneline
+ghox gd           # git diff
+ghox gds          # git diff --staged
+ghox gst          # git stash
+ghox gstp         # git stash pop
+ghox greset       # git reset HEAD
+ghox shove "msg"  # git add, commit, push
+ghox shovenc "msg"# git add, commit, push (no confirm)
 ```
 
 ### Git Config
 ```bash
-ghex setname "John Doe"      # Set global user.name
-ghex setmail john@email.com  # Set global user.email
-ghex showconfig              # Show git config
+ghox setname "John Doe"      # Set global user.name
+ghox setmail john@email.com  # Set global user.email
+ghox showconfig              # Show git config
 ```
 
 ### Update & Uninstall
 ```bash
-ghex update              # Update to latest version
-ghex update --check      # Check for updates only
-ghex uninstall           # Uninstall with confirmation
-ghex uninstall --purge   # Uninstall and remove config
-ghex uninstall --force   # Uninstall without confirmation
-ghex uninstall --dry-run # Preview what will be removed
+ghox update              # Update to latest version
+ghox update --check      # Check for updates only
+ghox uninstall           # Uninstall with confirmation
+ghox uninstall --purge   # Uninstall and remove config
+ghox uninstall --force   # Uninstall without confirmation
+ghox uninstall --dry-run # Preview what will be removed
 ```
 
 ## 🔧 Building

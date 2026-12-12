@@ -12,6 +12,7 @@ import (
 const (
 	defaultGitHubAPI = "https://api.github.com"
 	defaultTimeout   = 30 * time.Second
+	downloadTimeout  = 15 * time.Minute
 )
 
 // ReleaseInfo contains information about a GitHub release
@@ -49,7 +50,6 @@ func NewGitHubClient() *GitHubClient {
 	}
 }
 
-
 // GetLatestRelease fetches the latest release from GitHub
 func (c *GitHubClient) GetLatestRelease(owner, repo string) (*ReleaseInfo, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", c.BaseURL, owner, repo)
@@ -60,7 +60,7 @@ func (c *GitHubClient) GetLatestRelease(owner, repo string) (*ReleaseInfo, error
 	}
 
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "ghex-updater")
+	req.Header.Set("User-Agent", "ghox-updater")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
@@ -69,7 +69,7 @@ func (c *GitHubClient) GetLatestRelease(owner, repo string) (*ReleaseInfo, error
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("no releases found for %s/%s", owner, repo)
+		return nil, fmt.Errorf("%w for %s/%s", ErrNoReleases, owner, repo)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -102,7 +102,7 @@ func (c *GitHubClient) GetReleases(owner, repo string, limit int) ([]ReleaseInfo
 	}
 
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "ghex-updater")
+	req.Header.Set("User-Agent", "ghox-updater")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
@@ -132,7 +132,6 @@ func (c *GitHubClient) GetReleases(owner, repo string, limit int) ([]ReleaseInfo
 	return releases, nil
 }
 
-
 // ProgressCallback is called during download with current and total bytes
 type ProgressCallback func(current, total int64)
 
@@ -144,9 +143,13 @@ func (c *GitHubClient) DownloadAsset(asset *Asset, destPath string, progress Pro
 	}
 
 	req.Header.Set("Accept", "application/octet-stream")
-	req.Header.Set("User-Agent", "ghex-updater")
+	req.Header.Set("User-Agent", "ghox-updater")
 
-	resp, err := c.HTTPClient.Do(req)
+	// The default client timeout covers the whole body read and would abort
+	// large downloads on slow links, so use a dedicated, longer one.
+	dlClient := *c.HTTPClient
+	dlClient.Timeout = downloadTimeout
+	resp, err := dlClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrDownloadFailed, err)
 	}
@@ -161,7 +164,6 @@ func (c *GitHubClient) DownloadAsset(asset *Asset, destPath string, progress Pro
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrDownloadFailed, err)
 	}
-	defer out.Close()
 
 	// Download with progress
 	var reader io.Reader = resp.Body
@@ -173,8 +175,11 @@ func (c *GitHubClient) DownloadAsset(asset *Asset, destPath string, progress Pro
 		}
 	}
 
-	_, err = io.Copy(out, reader)
-	if err != nil {
+	if _, err = io.Copy(out, reader); err != nil {
+		out.Close()
+		return fmt.Errorf("%w: %v", ErrDownloadFailed, err)
+	}
+	if err := out.Close(); err != nil {
 		return fmt.Errorf("%w: %v", ErrDownloadFailed, err)
 	}
 
@@ -219,7 +224,7 @@ func (c *GitHubClient) DownloadChecksums(release *ReleaseInfo) (string, error) {
 		return "", err
 	}
 
-	req.Header.Set("User-Agent", "ghex-updater")
+	req.Header.Set("User-Agent", "ghox-updater")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

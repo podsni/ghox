@@ -3,16 +3,16 @@ package account
 import (
 	"strings"
 
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
 )
 
 // Scoring weights for active account detection
 const (
-	ScoreUserName     = 30 // Git user.name match
-	ScoreUserEmail    = 30 // Git user.email match
-	ScoreSSHKey       = 20 // SSH key in use
-	ScorePlatform     = 20 // Platform match
+	ScoreUserName      = 30 // Git user.name match
+	ScoreUserEmail     = 30 // Git user.email match
+	ScoreSSHKey        = 20 // SSH key in use
+	ScorePlatform      = 20 // Platform match
 	MinConfidenceScore = 30 // Minimum score to consider a match
 )
 
@@ -132,14 +132,14 @@ func (m *Manager) DetectActive(repoPath string) (string, error) {
 		// Check git identity match
 		if account.GitUserName != "" {
 			totalChecks++
-			if userName == account.GitUserName {
+			if strings.EqualFold(userName, account.GitUserName) {
 				matches++
 			}
 		}
 
 		if account.GitEmail != "" {
 			totalChecks++
-			if userEmail == account.GitEmail {
+			if strings.EqualFold(userEmail, account.GitEmail) {
 				matches++
 			}
 		}

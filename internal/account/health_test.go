@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dwirx/ghex/internal/config"
+	"github.com/podsni/ghox/internal/config"
 )
 
 // TestHealthIndicatorConstants tests health indicator constants

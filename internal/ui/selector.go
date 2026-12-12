@@ -140,6 +140,9 @@ func (m SelectorModel) Selected() int {
 
 // RunSelector runs the interactive selector and returns the selected index
 func RunSelector(title string, items []SelectorItem) (int, error) {
+	if len(items) == 0 {
+		return -1, fmt.Errorf("nothing to select")
+	}
 	model := NewSelector(title, items)
 	p := tea.NewProgram(model)
 

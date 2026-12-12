@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/platform"
-	"github.com/dwirx/ghex/internal/shell"
+	"github.com/podsni/ghox/internal/platform"
+	"github.com/podsni/ghox/internal/shell"
 )
 
 // GenerateKey generates a new Ed25519 SSH key pair
@@ -21,6 +21,12 @@ func GenerateKey(keyPath, comment string) error {
 	dir := filepath.Dir(keyPath)
 	if err := platform.EnsureDir(dir, 0700); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	// Never overwrite an existing key: ssh-keygen would prompt (invisibly,
+	// since its output is captured) and a replaced key can't be recovered.
+	if platform.FileExists(keyPath) {
+		return fmt.Errorf("SSH key already exists: %s", keyPath)
 	}
 
 	// Generate key using ssh-keygen
@@ -60,6 +66,11 @@ func ImportKey(srcPath, destPath string) error {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
+	// Importing a key onto itself would truncate it
+	if sameFile(srcPath, destPath) {
+		return fmt.Errorf("source and destination are the same file: %s", srcPath)
+	}
+
 	// Copy file
 	src, err := os.Open(srcPath)
 	if err != nil {
@@ -71,14 +82,33 @@ func ImportKey(srcPath, destPath string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create destination key: %w", err)
 	}
-	defer dst.Close()
 
 	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return fmt.Errorf("failed to copy key: %w", err)
+	}
+	if err := dst.Close(); err != nil {
 		return fmt.Errorf("failed to copy key: %w", err)
 	}
 
 	// Set permissions
 	return SetKeyPermissions(destPath)
+}
+
+// sameFile reports whether a and b refer to the same existing file
+func sameFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ia, ib)
 }
 
 // EnsurePublicKey generates a public key from a private key if it doesn't exist
@@ -168,6 +198,11 @@ func TestConnection(host string) (bool, string, error) {
 
 // FixAllKeyPermissions fixes permissions for all SSH keys in ~/.ssh directory
 func FixAllKeyPermissions() (int, error) {
+	if platform.IsWindows() {
+		// Windows uses ACLs; only the key actually used is fixed
+		// (ForceFixKeyPermissions) instead of rewriting every key's ACL.
+		return 0, nil
+	}
 	keys, err := ListPrivateKeys()
 	if err != nil {
 		return 0, err
@@ -206,13 +241,30 @@ func ForceFixKeyPermissions(keyPath string) bool {
 		return true
 	}
 
-	// On Windows, use os.Chmod (may not work perfectly but try anyway)
+	// On Windows chmod only toggles the read-only flag. OpenSSH for Windows
+	// checks the file ACL instead and refuses keys other users can read
+	// ("UNPROTECTED PRIVATE KEY FILE"), so restrict the ACL to the current user.
 	_ = os.Chmod(keyPath, 0600)
-	pubPath := keyPath + ".pub"
-	if platform.FileExists(pubPath) {
-		_ = os.Chmod(pubPath, 0644)
+	return restrictWindowsKeyACL(keyPath) == nil
+}
+
+// restrictWindowsKeyACL removes inherited permissions from a private key and
+// grants full control to the current user only (the fix OpenSSH documents).
+func restrictWindowsKeyACL(keyPath string) error {
+	if !platform.IsWindows() {
+		return nil
 	}
-	return true
+	user := os.Getenv("USERNAME")
+	if user == "" {
+		return fmt.Errorf("USERNAME is not set")
+	}
+	if domain := os.Getenv("USERDOMAIN"); domain != "" {
+		user = domain + "\\" + user
+	}
+	if out, err := shell.Exec("icacls", keyPath, "/inheritance:r", "/grant:r", user+":F"); err != nil {
+		return fmt.Errorf("icacls failed: %v: %s", err, strings.TrimSpace(out))
+	}
+	return nil
 }
 
 // EnsureSSHDirPermissions ensures ~/.ssh directory and config have correct permissions
@@ -246,7 +298,7 @@ func TestConnectionWithKey(host, keyPath string) (bool, string, error) {
 
 	args := []string{
 		"-T",
-		"-o", "StrictHostKeyChecking=no",
+		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ConnectTimeout=10",
 		"-o", "BatchMode=yes",
 		"-o", "LogLevel=ERROR", // Suppress warnings
@@ -280,54 +332,8 @@ func TestConnectionWithKey(host, keyPath string) (bool, string, error) {
 
 	// SSH -T returns exit code 1 for successful auth on GitHub/GitLab/Gitea
 	// Check output for success patterns
-	successPatterns := []string{
-		// GitHub patterns
-		"successfully authenticated",
-		"Hi .+! You've successfully authenticated",
-		// GitLab patterns
-		"Welcome to GitLab",
-		// Bitbucket patterns
-		"logged in as",
-		"authenticated via",
-		// Gitea patterns
-		"Hi there,",
-		"You've successfully authenticated",
-		"Welcome to Gitea",
-		"You can use git",
-		// Codeberg (Gitea-based)
-		"Welcome to Codeberg",
-		// Generic patterns
-		"successfully authenticated",
-		"authentication succeeded",
-	}
-
-	for _, pattern := range successPatterns {
-		matched, _ := regexp.MatchString("(?i)"+pattern, output)
-		if matched {
-			// Extract username if possible
-			// Patterns for different platforms:
-			// GitHub: "Hi username! You've successfully authenticated"
-			// GitLab: "Welcome to GitLab, @username!"
-			// Gitea: "Hi there, username! You've successfully authenticated"
-			// Bitbucket: "logged in as username"
-			userPatterns := []string{
-				`Hi\s+([^!,]+)[!,]`,           // GitHub, Gitea
-				`Hi there,?\s+([^!]+)!`,       // Gitea alternative
-				`logged in as\s+(\S+)`,        // Bitbucket
-				`@(\S+)`,                      // GitLab
-				`Welcome to \w+,?\s*@?(\S+)!`, // Generic welcome
-			}
-			for _, userPattern := range userPatterns {
-				userRe := regexp.MustCompile(userPattern)
-				if matches := userRe.FindStringSubmatch(output); len(matches) > 1 {
-					username := strings.TrimSpace(matches[1])
-					if username != "" {
-						return true, fmt.Sprintf("Successfully authenticated as %s", username), nil
-					}
-				}
-			}
-			return true, "Successfully authenticated", nil
-		}
+	if ok, msg := ParseAuthOutput(output); ok {
+		return true, msg, nil
 	}
 
 	if err != nil {
@@ -335,6 +341,62 @@ func TestConnectionWithKey(host, keyPath string) (bool, string, error) {
 	}
 
 	return false, output, nil
+}
+
+var authSuccessPatterns = regexp.MustCompile("(?i)" + strings.Join([]string{
+	// GitHub / Gitea
+	`successfully authenticated`,
+	// GitLab
+	`Welcome to GitLab`,
+	// Bitbucket
+	`logged in as`,
+	`authenticated via`,
+	// Gitea
+	`Hi there,`,
+	`Welcome to Gitea`,
+	`You can use git`,
+	// Codeberg (Gitea-based)
+	`Welcome to Codeberg`,
+	// Generic
+	`authentication succeeded`,
+}, "|"))
+
+// Ordered from most to least specific; the first match wins.
+var authUserPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`Hi there,?\s+([^!\s]+)!`),               // Gitea
+	regexp.MustCompile(`Hi\s+([^!,\s]+)[!,]`),                   // GitHub
+	regexp.MustCompile(`logged in as\s+([\w.@-]+?)\.?(?:\s|$)`), // Bitbucket
+	regexp.MustCompile(`Welcome to \w+,?\s*@([\w.-]+)!`),        // GitLab
+}
+
+// ParseAuthOutput inspects the output of "ssh -T git@host" and reports
+// whether authentication succeeded, with a human readable message.
+func ParseAuthOutput(output string) (bool, string) {
+	if !authSuccessPatterns.MatchString(output) {
+		return false, ""
+	}
+	for _, re := range authUserPatterns {
+		if m := re.FindStringSubmatch(output); len(m) > 1 {
+			if username := strings.TrimSpace(m[1]); username != "" {
+				return true, fmt.Sprintf("Successfully authenticated as %s", username)
+			}
+		}
+	}
+	return true, "Successfully authenticated"
+}
+
+// looksLikePrivateKey reports whether the file starts with a PEM private key header
+func looksLikePrivateKey(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	buf := make([]byte, 64)
+	n, _ := io.ReadFull(f, buf)
+	head := string(buf[:n])
+	return strings.HasPrefix(head, "-----BEGIN ") && strings.Contains(head, "PRIVATE KEY")
 }
 
 // ListPrivateKeys returns a list of SSH private keys in the SSH directory
@@ -375,7 +437,15 @@ func ListPrivateKeys() ([]string, error) {
 			continue
 		}
 
-		keys = append(keys, filepath.Join(sshDir, name))
+		fullPath := filepath.Join(sshDir, name)
+
+		// Only real private keys: other files in ~/.ssh (backups, notes,
+		// "environment", ...) must not be listed or have their mode changed.
+		if !looksLikePrivateKey(fullPath) {
+			continue
+		}
+
+		keys = append(keys, fullPath)
 	}
 
 	return keys, nil

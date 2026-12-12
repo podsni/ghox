@@ -1,13 +1,24 @@
 #!/bin/bash
-# GHEX Uninstaller Script
-# Usage: curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/uninstall.sh | bash
+# GHOX Uninstaller Script
+# Usage: curl -sSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/uninstall.sh | bash
 
 set -e
 
-BINARY_NAME="ghex"
-INSTALL_DIR="/usr/local/bin"
-CONFIG_DIR_PRIMARY="$HOME/.config/ghe"
-CONFIG_DIR_LEGACY="$HOME/.config/github-switch"
+BINARY_NAME="ghox"
+INSTALL_DIR="${GHOX_INSTALL_DIR:-/usr/local/bin}"
+# Fall back to wherever ghox actually is (e.g. ~/.local/bin)
+if [ ! -f "${INSTALL_DIR}/${BINARY_NAME}" ]; then
+    if [ -f "$HOME/.local/bin/${BINARY_NAME}" ]; then
+        INSTALL_DIR="$HOME/.local/bin"
+    elif command -v "$BINARY_NAME" >/dev/null 2>&1; then
+        INSTALL_DIR="$(dirname "$(command -v "$BINARY_NAME")")"
+    fi
+fi
+BACKUP_DIR="$HOME/.ghox"
+CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG_DIR_PRIMARY="$CONFIG_BASE/ghox"
+CONFIG_DIR_LEGACY="$CONFIG_BASE/github-switch"
+CONFIG_DIR_LEGACY_GHE="$CONFIG_BASE/ghe"
 
 # Colors
 RED='\033[0;31m'
@@ -18,14 +29,14 @@ NC='\033[0m' # No Color
 
 print_banner() {
     echo -e "${RED}"
-    echo "  ██████╗ ██╗  ██╗███████╗██╗  ██╗"
-    echo " ██╔════╝ ██║  ██║██╔════╝╚██╗██╔╝"
-    echo " ██║  ███╗███████║█████╗   ╚███╔╝ "
-    echo " ██║   ██║██╔══██║██╔══╝   ██╔██╗ "
-    echo " ╚██████╔╝██║  ██║███████╗██╔╝ ██╗"
-    echo "  ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"
+    echo " ██████╗ ██╗  ██╗ ██████╗ ██╗  ██╗"
+    echo "██╔════╝ ██║  ██║██╔═══██╗╚██╗██╔╝"
+    echo "██║  ███╗███████║██║   ██║ ╚███╔╝ "
+    echo "██║   ██║██╔══██║██║   ██║ ██╔██╗ "
+    echo "╚██████╔╝██║  ██║╚██████╔╝██╔╝ ██╗"
+    echo " ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝"
     echo -e "${NC}"
-    echo "GHEX Uninstaller"
+    echo "GHOX Uninstaller"
     echo ""
 }
 
@@ -55,7 +66,8 @@ confirm() {
         prompt="$prompt [y/N]: "
     fi
     
-    read -p "$prompt" response
+    # Read from the terminal so this also works when piped through "curl | bash"
+    read -r -p "$prompt" response </dev/tty || response=""
     response=${response:-$default}
     
     case "$response" in
@@ -104,6 +116,19 @@ remove_config() {
         removed=true
     fi
     
+    if [ -d "$CONFIG_DIR_LEGACY_GHE" ]; then
+        info "Removing legacy config directory: $CONFIG_DIR_LEGACY_GHE"
+        rm -rf "$CONFIG_DIR_LEGACY_GHE"
+        success "Legacy config directory removed: $CONFIG_DIR_LEGACY_GHE"
+        removed=true
+    fi
+
+    if [ -d "$BACKUP_DIR" ]; then
+        info "Removing update backups: $BACKUP_DIR"
+        rm -rf "$BACKUP_DIR"
+        removed=true
+    fi
+
     if [ "$removed" = false ]; then
         warn "No config directories found"
     fi
@@ -127,6 +152,10 @@ show_preview() {
     
     if [ -d "$CONFIG_DIR_LEGACY" ]; then
         echo "  Legacy Config: $CONFIG_DIR_LEGACY"
+    fi
+
+    if [ -d "$CONFIG_DIR_LEGACY_GHE" ]; then
+        echo "  Legacy Config: $CONFIG_DIR_LEGACY_GHE"
     fi
     
     echo ""
@@ -169,7 +198,7 @@ main() {
     
     # Confirm uninstallation
     if [ "$force" = false ]; then
-        if ! confirm "Do you want to uninstall GHEX?"; then
+        if ! confirm "Do you want to uninstall GHOX?"; then
             info "Uninstallation cancelled"
             exit 0
         fi
@@ -191,9 +220,9 @@ main() {
     fi
     
     echo ""
-    success "GHEX has been uninstalled!"
+    success "GHOX has been uninstalled!"
     echo ""
-    echo "Thank you for using GHEX! 👋"
+    echo "Thank you for using GHOX! 👋"
 }
 
 main "$@"

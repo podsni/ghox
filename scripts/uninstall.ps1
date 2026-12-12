@@ -1,23 +1,24 @@
-# GHEX Uninstaller Script for Windows
-# Usage: iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/uninstall.ps1 | iex
+# GHOX Uninstaller Script for Windows
+# Usage: iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/uninstall.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
-$BinaryName = "ghex.exe"
-$InstallDir = "$env:LOCALAPPDATA\ghex"
-$ConfigDirPrimary = "$env:APPDATA\ghe"
+$BinaryName = "ghox.exe"
+$InstallDir = if ($env:GHOX_INSTALL_DIR) { $env:GHOX_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "ghox" }
+$ConfigDirPrimary = "$env:APPDATA\ghox"
+$ConfigDirLegacyGhe = "$env:APPDATA\ghe"
 $ConfigDirLegacy = "$env:APPDATA\github-switch"
 
 function Write-Banner {
     Write-Host @"
-  ██████╗ ██╗  ██╗███████╗██╗  ██╗
- ██╔════╝ ██║  ██║██╔════╝╚██╗██╔╝
- ██║  ███╗███████║█████╗   ╚███╔╝ 
- ██║   ██║██╔══██║██╔══╝   ██╔██╗ 
- ╚██████╔╝██║  ██║███████╗██╔╝ ██╗
-  ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
+ ██████╗ ██╗  ██╗ ██████╗ ██╗  ██╗
+██╔════╝ ██║  ██║██╔═══██╗╚██╗██╔╝
+██║  ███╗███████║██║   ██║ ╚███╔╝ 
+██║   ██║██╔══██║██║   ██║ ██╔██╗ 
+╚██████╔╝██║  ██║╚██████╔╝██╔╝ ██╗
+ ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝
 "@ -ForegroundColor Red
-    Write-Host "GHEX Uninstaller" -ForegroundColor White
+    Write-Host "GHOX Uninstaller" -ForegroundColor White
     Write-Host ""
 }
 
@@ -66,7 +67,7 @@ function Confirm-Action {
     return $response -match '^[yY]'
 }
 
-function Remove-GhexBinary {
+function Remove-GhoxBinary {
     $binaryPath = Join-Path $InstallDir $BinaryName
     
     if (Test-Path $binaryPath) {
@@ -99,8 +100,11 @@ function Remove-FromPath {
     try {
         $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
         
-        if ($currentPath -like "*$InstallDir*") {
-            $newPath = ($currentPath -split ';' | Where-Object { $_ -ne $InstallDir }) -join ';'
+        $entries = @()
+        if ($currentPath) { $entries = $currentPath -split ';' }
+        $kept = @($entries | Where-Object { $_.TrimEnd('\') -ine $InstallDir.TrimEnd('\') })
+        if ($kept.Count -ne $entries.Count) {
+            $newPath = $kept -join ';'
             [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
             Write-Success "Removed from PATH"
         } else {
@@ -113,7 +117,7 @@ function Remove-FromPath {
     }
 }
 
-function Remove-GhexConfig {
+function Remove-GhoxConfig {
     $removed = $false
     
     if (Test-Path $ConfigDirPrimary) {
@@ -140,6 +144,18 @@ function Remove-GhexConfig {
         }
     }
     
+    if (Test-Path $ConfigDirLegacyGhe) {
+        Write-Info "Removing legacy config directory: $ConfigDirLegacyGhe"
+        try {
+            Remove-Item -Path $ConfigDirLegacyGhe -Recurse -Force
+            Write-Success "Legacy config directory removed: $ConfigDirLegacyGhe"
+            $removed = $true
+        }
+        catch {
+            Write-ErrorMsg "Failed to remove legacy config directory: $_"
+        }
+    }
+
     if (-not $removed) {
         Write-Warn "No config directories found"
     }
@@ -168,6 +184,10 @@ function Show-Preview {
     if (Test-Path $ConfigDirLegacy) {
         Write-Host "  Legacy Config: $ConfigDirLegacy" -ForegroundColor White
     }
+
+    if (Test-Path $ConfigDirLegacyGhe) {
+        Write-Host "  Legacy Config: $ConfigDirLegacyGhe" -ForegroundColor White
+    }
     
     $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if ($currentPath -like "*$InstallDir*") {
@@ -188,35 +208,35 @@ function Main {
     
     # Confirm uninstallation
     if (-not $Force) {
-        if (-not (Confirm-Action "Do you want to uninstall GHEX?")) {
+        if (-not (Confirm-Action "Do you want to uninstall GHOX?")) {
             Write-Info "Uninstallation cancelled"
             return
         }
     }
     
     # Remove binary
-    $binaryRemoved = Remove-GhexBinary
+    $binaryRemoved = Remove-GhoxBinary
     
     # Remove from PATH
     Remove-FromPath
     
     # Handle config removal
     if ($Purge) {
-        Remove-GhexConfig
+        Remove-GhoxConfig
     } elseif (-not $Force) {
         Write-Host ""
         if (Confirm-Action "Do you want to remove configuration files as well?") {
-            Remove-GhexConfig
+            Remove-GhoxConfig
         } else {
             Write-Info "Configuration files preserved"
         }
     }
     
     Write-Host ""
-    Write-Success "GHEX has been uninstalled!"
+    Write-Success "GHOX has been uninstalled!"
     Write-Host ""
-    Write-Host "Thank you for using GHEX! " -NoNewline
-    Write-Host ([char]0x1F44B) # Wave emoji
+    # (a [char]0x1F44B emoji here used to throw: [char] only holds 16-bit values)
+    Write-Host "Thank you for using GHOX!"
     Write-Host ""
     Write-Host "Please restart your terminal for PATH changes to take effect." -ForegroundColor Yellow
 }

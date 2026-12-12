@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/shell"
+	"github.com/podsni/ghox/internal/shell"
 )
 
 // Clone clones a git repository
@@ -15,7 +15,7 @@ func Clone(repoURL string, targetDir string) (string, error) {
 		return "", fmt.Errorf("invalid git URL: %w", err)
 	}
 
-	args := []string{"clone", normalized}
+	args := []string{"clone", "--", normalized}
 	if targetDir != "" {
 		args = append(args, targetDir)
 	}
@@ -63,7 +63,11 @@ func CloneToPath(repoURL, basePath, targetName string) (string, error) {
 	if targetName != "" {
 		targetDir = filepath.Join(basePath, targetName)
 	} else {
-		_, repo, err := ParseRepoFromURL(repoURL)
+		normalized, _, err := NormalizeURL(repoURL)
+		if err != nil {
+			return "", fmt.Errorf("invalid git URL: %w", err)
+		}
+		_, repo, err := ParseRepoFromURL(normalized)
 		if err != nil {
 			return "", err
 		}

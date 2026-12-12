@@ -7,7 +7,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/platform"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/platform"
 )
 
 // Options holds uninstall configuration
@@ -37,36 +38,70 @@ type Result struct {
 	Errors        []string `json:"errors,omitempty"`
 }
 
+// binaryName is the name of the installed executable (without extension)
+const binaryName = "ghox"
+
 // Service handles uninstallation operations
 type Service struct {
-	binaryPath   string
-	configPath   string
-	legacyConfig string
-	installDir   string // Windows only
+	binaryPath    string
+	configPath    string
+	legacyConfigs []string
+	extraDirs     []string // additional data directories removed together with the config
+	installDir    string   // Windows only
 }
 
 // NewService creates a new uninstall service
 func NewService() *Service {
 	s := &Service{
-		configPath:   platform.GetConfigDir("ghe"),
-		legacyConfig: platform.GetConfigDir("github-switch"),
+		configPath: platform.GetConfigDir(config.AppDirName),
+		extraDirs:  []string{filepath.Join(platform.GetHomeDir(), ".ghox")}, // update backups
+	}
+	for _, name := range config.LegacyDirNames {
+		s.legacyConfigs = append(s.legacyConfigs, platform.GetConfigDir(name))
 	}
 
 	if platform.IsWindows() {
-		// Windows: %LOCALAPPDATA%\ghex\ghex.exe
+		// Windows: %LOCALAPPDATA%\ghox\ghox.exe
 		localAppData := os.Getenv("LOCALAPPDATA")
 		if localAppData == "" {
 			localAppData = filepath.Join(platform.GetHomeDir(), "AppData", "Local")
 		}
-		s.installDir = filepath.Join(localAppData, "ghex")
-		s.binaryPath = filepath.Join(s.installDir, "ghex.exe")
+		s.installDir = filepath.Join(localAppData, binaryName)
+		s.binaryPath = filepath.Join(s.installDir, binaryName+".exe")
+		s.extraDirs = []string{filepath.Join(platform.GetConfigDir(binaryName), "backup")}
 	} else {
-		// Linux/macOS: /usr/local/bin/ghex
-		s.binaryPath = "/usr/local/bin/ghex"
+		// Linux/macOS: /usr/local/bin/ghox
 		s.installDir = "/usr/local/bin"
+		s.binaryPath = filepath.Join(s.installDir, binaryName)
+	}
+
+	// Not installed in the default location (e.g. ~/.local/bin or go install):
+	// fall back to the binary that is running right now.
+	if !platform.FileExists(s.binaryPath) {
+		if exe := runningBinaryPath(); exe != "" {
+			s.binaryPath = exe
+			s.installDir = filepath.Dir(exe)
+		}
 	}
 
 	return s
+}
+
+// runningBinaryPath returns the path of the running executable if it is a
+// ghox binary, otherwise "".
+func runningBinaryPath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	base := strings.TrimSuffix(filepath.Base(exe), ".exe")
+	if base != binaryName {
+		return ""
+	}
+	return exe
 }
 
 // GetBinaryPath returns the path to the installed binary
@@ -79,9 +114,18 @@ func (s *Service) GetConfigPath() string {
 	return s.configPath
 }
 
-// GetLegacyConfigPath returns the path to the legacy config directory
+// GetLegacyConfigPath returns the first existing legacy config directory
+// (or the first legacy location when none exists)
 func (s *Service) GetLegacyConfigPath() string {
-	return s.legacyConfig
+	for _, p := range s.legacyConfigs {
+		if platform.FileExists(p) {
+			return p
+		}
+	}
+	if len(s.legacyConfigs) > 0 {
+		return s.legacyConfigs[0]
+	}
+	return ""
 }
 
 // GetInstallDir returns the install directory (relevant for Windows)
@@ -107,9 +151,18 @@ func (s *Service) GetPreview() *Preview {
 		preview.FilesToRemove = append(preview.FilesToRemove, s.configPath)
 	}
 
-	if platform.FileExists(s.legacyConfig) {
-		preview.LegacyConfig = s.legacyConfig
-		preview.FilesToRemove = append(preview.FilesToRemove, s.legacyConfig)
+	for _, p := range s.legacyConfigs {
+		if platform.FileExists(p) {
+			if preview.LegacyConfig == "" {
+				preview.LegacyConfig = p
+			}
+			preview.FilesToRemove = append(preview.FilesToRemove, p)
+		}
+	}
+	for _, p := range s.extraDirs {
+		if platform.FileExists(p) {
+			preview.FilesToRemove = append(preview.FilesToRemove, p)
+		}
 	}
 
 	// Windows: check PATH entry
@@ -155,16 +208,18 @@ func (s *Service) Execute(opts Options) *Result {
 		// Only remove config if --purge is set, or if not --keep-config and not --force
 		// When --force is used without --purge, we don't remove config
 		if opts.Purge {
+			// Collect what exists before removing it
+			var existing []string
+			for _, p := range s.configDirs() {
+				if platform.FileExists(p) {
+					existing = append(existing, p)
+				}
+			}
 			if err := s.RemoveConfig(); err != nil {
 				result.Errors = append(result.Errors, fmt.Sprintf("Failed to remove config: %v", err))
 			} else {
 				result.ConfigRemoved = true
-				if platform.FileExists(s.configPath) {
-					result.RemovedFiles = append(result.RemovedFiles, s.configPath)
-				}
-				if platform.FileExists(s.legacyConfig) {
-					result.RemovedFiles = append(result.RemovedFiles, s.legacyConfig)
-				}
+				result.RemovedFiles = append(result.RemovedFiles, existing...)
 			}
 		}
 	}
@@ -173,21 +228,19 @@ func (s *Service) Execute(opts Options) *Result {
 	if platform.IsWindows() {
 		if err := s.RemoveFromPath(); err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("Failed to update PATH: %v", err))
-		} else {
-			result.PathUpdated = true
 		}
 	}
 
 	return result
 }
 
-// RemoveBinary removes the GHEX binary
+// RemoveBinary removes the GHOX binary
 func (s *Service) RemoveBinary() error {
 	if !platform.FileExists(s.binaryPath) {
 		return nil // Already removed
 	}
 
-	err := os.Remove(s.binaryPath)
+	err := removeExecutable(s.binaryPath, s.installDir)
 	if err != nil {
 		return fmt.Errorf("cannot remove %s: %w (try running with elevated privileges)", s.binaryPath, err)
 	}
@@ -203,37 +256,61 @@ func (s *Service) RemoveBinary() error {
 	return nil
 }
 
-// RemoveConfig removes the config directory
+// configDirs lists every directory RemoveConfig deletes
+func (s *Service) configDirs() []string {
+	dirs := []string{s.configPath}
+	dirs = append(dirs, s.legacyConfigs...)
+	dirs = append(dirs, s.extraDirs...)
+	return dirs
+}
+
+// RemoveConfig removes the config directories (current, legacy and update backups)
 func (s *Service) RemoveConfig() error {
 	var lastErr error
 
-	// Remove primary config
-	if platform.FileExists(s.configPath) {
-		if err := os.RemoveAll(s.configPath); err != nil {
-			lastErr = err
-		}
-	}
-
-	// Remove legacy config
-	if platform.FileExists(s.legacyConfig) {
-		if err := os.RemoveAll(s.legacyConfig); err != nil {
-			lastErr = err
+	for _, dir := range s.configDirs() {
+		if platform.FileExists(dir) {
+			if err := os.RemoveAll(dir); err != nil {
+				lastErr = err
+			}
 		}
 	}
 
 	return lastErr
 }
 
-// RemoveFromPath removes the install directory from PATH (Windows only)
+// RemoveFromPath removes the install directory from the Windows user PATH
+// (HKCU\Environment), where scripts/install.ps1 adds it. It is a no-op on
+// other platforms. Open terminals keep their old PATH until restarted.
 func (s *Service) RemoveFromPath() error {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" || s.installDir == "" {
 		return nil
 	}
-
-	// This is a simplified version - in practice, modifying Windows PATH
-	// from Go requires registry access or PowerShell
-	// The actual PATH modification is better handled by the PowerShell script
+	if _, err := removeFromUserPath(s.installDir); err != nil {
+		return fmt.Errorf("remove %q from your PATH manually: %w", s.installDir, err)
+	}
 	return nil
+}
+
+// removePathEntry returns pathList without entries equal to dir. Windows
+// paths compare case-insensitively and with or without a trailing separator.
+func removePathEntry(pathList, dir string) (string, bool) {
+	normalize := func(p string) string {
+		p = strings.TrimSpace(strings.Trim(strings.TrimSpace(p), "\""))
+		p = strings.TrimRight(p, "\\/")
+		return strings.ToLower(p)
+	}
+	target := normalize(dir)
+	var kept []string
+	changed := false
+	for _, entry := range strings.Split(pathList, ";") {
+		if target != "" && normalize(entry) == target {
+			changed = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return strings.Join(kept, ";"), changed
 }
 
 // BinaryExists checks if the binary is installed
@@ -243,7 +320,12 @@ func (s *Service) BinaryExists() bool {
 
 // ConfigExists checks if config directory exists
 func (s *Service) ConfigExists() bool {
-	return platform.FileExists(s.configPath) || platform.FileExists(s.legacyConfig)
+	for _, dir := range s.configDirs() {
+		if platform.FileExists(dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetManualRemovalInstructions returns instructions for manual removal

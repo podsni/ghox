@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/shell"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/shell"
+	"github.com/podsni/ghox/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +18,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gs",
 		Short: "git status",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "status")
+			runGit("status")
 		},
 	})
 
@@ -27,7 +27,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gb",
 		Short: "git branch",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "branch")
+			runGit("branch")
 		},
 	})
 
@@ -36,7 +36,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gba",
 		Short: "git branch -a",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "branch", "-a")
+			runGit("branch", "-a")
 		},
 	})
 
@@ -45,7 +45,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gbr",
 		Short: "git branch -r",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "branch", "-r")
+			runGit("branch", "-r")
 		},
 	})
 
@@ -55,8 +55,9 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "git fetch origin",
 		Run: func(cmd *cobra.Command, args []string) {
 			ui.ShowInfo("Fetching from origin...")
-			_ = shell.RunInteractive("git", "fetch", "origin")
-			ui.ShowSuccess("Fetch completed")
+			if runGit("fetch", "origin") {
+				ui.ShowSuccess("Fetch completed")
+			}
 		},
 	})
 
@@ -66,8 +67,9 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "git pull",
 		Run: func(cmd *cobra.Command, args []string) {
 			ui.ShowInfo("Pulling from remote...")
-			_ = shell.RunInteractive("git", "pull")
-			ui.ShowSuccess("Pull completed")
+			if runGit("pull") {
+				ui.ShowSuccess("Pull completed")
+			}
 		},
 	})
 
@@ -77,8 +79,9 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "git pull --rebase",
 		Run: func(cmd *cobra.Command, args []string) {
 			ui.ShowInfo("Pulling with rebase...")
-			_ = shell.RunInteractive("git", "pull", "--rebase")
-			ui.ShowSuccess("Pull completed")
+			if runGit("pull", "--rebase") {
+				ui.ShowSuccess("Pull completed")
+			}
 		},
 	})
 
@@ -88,7 +91,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "git checkout",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "checkout", args[0])
+			runGit("checkout", args[0])
 		},
 	})
 
@@ -98,7 +101,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "git checkout -b (create new branch)",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "checkout", "-b", args[0])
+			runGit("checkout", "-b", args[0])
 		},
 	})
 
@@ -107,7 +110,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gl",
 		Short: "git log --oneline",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "log", "--oneline", "-20")
+			runGit("log", "--oneline", "-20")
 		},
 	})
 
@@ -116,7 +119,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gd",
 		Short: "git diff",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "diff")
+			runGit("diff")
 		},
 	})
 
@@ -125,7 +128,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gds",
 		Short: "git diff --staged",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "diff", "--staged")
+			runGit("diff", "--staged")
 		},
 	})
 
@@ -159,7 +162,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Run: func(cmd *cobra.Command, args []string) {
 			name := strings.Join(args, " ")
 			if err := git.SetGlobalIdentity(name, ""); err != nil {
-				ui.ShowError(fmt.Sprintf("Failed: %v", err))
+				showFailure(fmt.Sprintf("Failed: %v", err))
 				return
 			}
 			ui.ShowSuccess(fmt.Sprintf("Git user.name set to: %s", name))
@@ -173,7 +176,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := git.SetGlobalIdentity("", args[0]); err != nil {
-				ui.ShowError(fmt.Sprintf("Failed: %v", err))
+				showFailure(fmt.Sprintf("Failed: %v", err))
 				return
 			}
 			ui.ShowSuccess(fmt.Sprintf("Git user.email set to: %s", args[0]))
@@ -187,7 +190,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Run: func(cmd *cobra.Command, args []string) {
 			output, err := git.GetConfigList()
 			if err != nil {
-				ui.ShowError(fmt.Sprintf("Failed: %v", err))
+				showFailure(fmt.Sprintf("Failed: %v", err))
 				return
 			}
 			fmt.Println(output)
@@ -199,7 +202,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gst",
 		Short: "git stash",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "stash")
+			runGit("stash")
 		},
 	})
 
@@ -208,7 +211,7 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "gstp",
 		Short: "git stash pop",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "stash", "pop")
+			runGit("stash", "pop")
 		},
 	})
 
@@ -217,28 +220,44 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Use:   "greset",
 		Short: "git reset HEAD",
 		Run: func(cmd *cobra.Command, args []string) {
-			_ = shell.RunInteractive("git", "reset", "HEAD")
+			runGit("reset", "HEAD")
 		},
 	})
+}
+
+// runGit runs a git command attached to the terminal. It returns false (and
+// records git's exit status for the process exit code) when git fails.
+func runGit(args ...string) bool {
+	err := shell.RunInteractive("git", args...)
+	if err == nil {
+		return true
+	}
+	code := shell.GetExitCode(err)
+	if code <= 0 {
+		code = 1 // git could not be started at all
+		showFailure(fmt.Sprintf("Failed to run git: %v", err))
+	}
+	exitStatus = code
+	return false
 }
 
 func runShove(message string, noConfirm bool) {
 	cwd, _ := os.Getwd()
 
 	if !git.IsGitRepo(cwd) {
-		ui.ShowError("Not in a git repository")
+		showFailure("Not in a git repository")
 		return
 	}
 
 	if message == "" {
-		ui.ShowError("Commit message is required")
+		showFailure("Commit message is required")
 		return
 	}
 
 	// Git add
 	ui.ShowInfo("Adding files...")
 	if _, err := shell.Run("git", "add", "."); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to add files: %v", err))
+		showFailure(fmt.Sprintf("Failed to add files: %v", err))
 		return
 	}
 	ui.ShowSuccess("Files added")
@@ -246,7 +265,7 @@ func runShove(message string, noConfirm bool) {
 	// Git commit
 	ui.ShowInfo(fmt.Sprintf("Committing: %s", message))
 	if _, err := shell.Run("git", "commit", "-m", message); err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to commit: %v", err))
+		showFailure(fmt.Sprintf("Failed to commit: %v", err))
 		return
 	}
 	ui.ShowSuccess("Committed successfully")
@@ -254,8 +273,8 @@ func runShove(message string, noConfirm bool) {
 	// Push
 	if noConfirm || ui.Confirm("Push to origin?") {
 		ui.ShowInfo("Pushing to origin...")
-		if err := shell.RunInteractive("git", "push", "origin"); err != nil {
-			ui.ShowError(fmt.Sprintf("Failed to push: %v", err))
+		if !runGit("push", "origin") {
+			showFailure("Failed to push")
 			return
 		}
 		ui.ShowSuccess("Pushed successfully")

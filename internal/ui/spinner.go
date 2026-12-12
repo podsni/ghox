@@ -46,11 +46,12 @@ func (s *Spinner) Start() {
 			case <-ticker.C:
 				s.mu.Lock()
 				frame := s.frames[s.current]
+				message := s.message
 				s.current = (s.current + 1) % len(s.frames)
 				s.mu.Unlock()
 
 				// Clear line and print spinner
-				fmt.Printf("\r%s %s %s", PrimaryStyle.Render(frame), TextStyle.Render(s.message), "")
+				fmt.Printf("\r\033[K%s %s", PrimaryStyle.Render(frame), TextStyle.Render(message))
 			}
 		}
 	}()

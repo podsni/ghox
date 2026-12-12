@@ -1,9 +1,9 @@
-# Design Document: GHEX Uninstall Feature
+# Design Document: GHOX Uninstall Feature
 
 ## Overview
 
-Fitur uninstall menyediakan cara yang bersih dan aman untuk menghapus GHEX dari sistem pengguna. Fitur ini terdiri dari dua komponen utama:
-1. Command `ghex uninstall` yang terintegrasi dalam CLI
+Fitur uninstall menyediakan cara yang bersih dan aman untuk menghapus GHOX dari sistem pengguna. Fitur ini terdiri dari dua komponen utama:
+1. Command `ghox uninstall` yang terintegrasi dalam CLI
 2. Standalone uninstall scripts untuk kasus binary rusak atau tidak dapat diakses
 
 Fitur ini mendukung cross-platform (Linux, macOS, Windows) dengan penanganan path dan permission yang sesuai untuk setiap platform.
@@ -40,7 +40,7 @@ graph TB
 
 ## Components and Interfaces
 
-### 1. Uninstall Command (`cmd/ghex/commands/uninstall.go`)
+### 1. Uninstall Command (`cmd/ghox/commands/uninstall.go`)
 
 ```go
 type UninstallOptions struct {
@@ -73,7 +73,7 @@ type UninstallService interface {
     // Execute performs the uninstallation
     Execute(opts UninstallOptions) (*UninstallResult, error)
     
-    // RemoveBinary removes the GHEX binary
+    // RemoveBinary removes the GHOX binary
     RemoveBinary() error
     
     // RemoveConfig removes the config directory
@@ -103,8 +103,8 @@ type UninstallResult struct {
 
 | Platform | Binary Path | Config Path |
 |----------|-------------|-------------|
-| Linux/macOS | `/usr/local/bin/ghex` | `~/.config/ghe/` |
-| Windows | `%LOCALAPPDATA%\ghex\ghex.exe` | `%APPDATA%\ghe\` |
+| Linux/macOS | `/usr/local/bin/ghox` | `~/.config/ghe/` |
+| Windows | `%LOCALAPPDATA%\ghox\ghox.exe` | `%APPDATA%\ghe\` |
 
 ## Data Models
 
@@ -145,7 +145,7 @@ type UninstallResult struct {
 *A property is a characteristic or behavior that should hold true across all valid executions of a system-essentially, a formal statement about what the system should do. Properties serve as the bridge between human-readable specifications and machine-verifiable correctness guarantees.*
 
 ### Property 1: Binary removal on confirmed uninstall
-*For any* confirmed uninstallation (either via prompt confirmation or --force flag), the GHEX binary file SHALL no longer exist at the install path after execution completes.
+*For any* confirmed uninstallation (either via prompt confirmation or --force flag), the GHOX binary file SHALL no longer exist at the install path after execution completes.
 **Validates: Requirements 1.2**
 
 ### Property 2: Purge removes both binary and config
@@ -157,11 +157,11 @@ type UninstallResult struct {
 **Validates: Requirements 2.3**
 
 ### Property 4: Platform-specific binary path (Unix)
-*For any* execution on Linux or macOS, the binary path returned by GetBinaryPath() SHALL be `/usr/local/bin/ghex`.
+*For any* execution on Linux or macOS, the binary path returned by GetBinaryPath() SHALL be `/usr/local/bin/ghox`.
 **Validates: Requirements 3.1**
 
 ### Property 5: Platform-specific binary path (Windows)
-*For any* execution on Windows, the binary path returned by GetBinaryPath() SHALL be within `%LOCALAPPDATA%\ghex\`.
+*For any* execution on Windows, the binary path returned by GetBinaryPath() SHALL be within `%LOCALAPPDATA%\ghox\`.
 **Validates: Requirements 3.2**
 
 ### Property 6: Dry-run preserves filesystem state
@@ -176,7 +176,7 @@ type UninstallResult struct {
 
 ### Permission Errors
 - Jika binary tidak dapat dihapus karena permission, tampilkan pesan error dengan instruksi:
-  - Linux/macOS: `sudo rm /usr/local/bin/ghex`
+  - Linux/macOS: `sudo rm /usr/local/bin/ghox`
   - Windows: Run as Administrator atau manual delete
 
 ### File Not Found
@@ -189,7 +189,7 @@ type UninstallResult struct {
 ```
 [ERROR] Cannot remove binary: permission denied
         Run with elevated privileges or manually remove:
-        sudo rm /usr/local/bin/ghex
+        sudo rm /usr/local/bin/ghox
 ```
 
 ## Testing Strategy

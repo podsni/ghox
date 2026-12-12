@@ -131,7 +131,7 @@
 
 - [x] 10. Integrate Components into CLI Commands
 
-  - [x] 10.1 Update `cmd/ghex/commands/account.go` to use new components
+  - [x] 10.1 Update `cmd/ghox/commands/account.go` to use new components
 
     - Integrate DuplicateValidator into runAddAccount
     - Update runList to use RenderAccountTable with health indicators

@@ -5,9 +5,9 @@ import (
 	"os"
 )
 
-// Legacy ghe command - redirects to ghex
+// Legacy ghe command - redirects to ghox
 func main() {
-	fmt.Println("ghe has been renamed to ghex")
-	fmt.Println("Please use 'ghex' instead")
+	fmt.Println("ghe has been renamed to ghox")
+	fmt.Println("Please use 'ghox' instead")
 	os.Exit(0)
 }

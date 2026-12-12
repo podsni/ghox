@@ -17,7 +17,7 @@ func TestGetPlatformInfo(t *testing.T) {
 		{PlatformGitea, IconGitea, "Gitea"},
 		{PlatformCodeberg, IconCodeberg, "Codeberg"},
 		{PlatformOther, IconOther, "Other"},
-		{"unknown", IconOther, "Other"}, // Unknown defaults to Other
+		{"unknown", IconOther, "Other"},  // Unknown defaults to Other
 		{"GITHUB", IconGitHub, "GitHub"}, // Case insensitive
 	}
 

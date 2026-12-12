@@ -18,9 +18,9 @@ func NewVersionCmd() *cobra.Command {
 }
 
 func showVersion() {
-	fmt.Printf("ghex v%s\n", Version)
+	fmt.Printf("ghox v%s\n", Version)
 	fmt.Println("Beautiful GitHub Account Switcher & Universal Downloader")
 	fmt.Println("Interactive CLI tool for managing multiple GitHub accounts per repository")
 	fmt.Println()
-	fmt.Println("GitHub: https://github.com/dwirx/ghex")
+	fmt.Println("GitHub: https://github.com/podsni/ghox")
 }

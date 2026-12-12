@@ -3,21 +3,21 @@ package commands
 import (
 	"fmt"
 
-	"github.com/dwirx/ghex/internal/account"
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/account"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/ui"
 )
 
 func runClone(repoURL, targetDir string) {
-	cfg, _ := config.Load()
+	cfg := loadConfigOrExit()
 
 	ui.ShowTitle()
 	ui.ShowInfo(fmt.Sprintf("Cloning: %s", repoURL))
 
 	urlInfo, err := git.ParseURL(repoURL)
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Invalid URL: %v", err))
+		showFailure(fmt.Sprintf("Invalid URL: %v", err))
 		return
 	}
 
@@ -41,6 +41,7 @@ func runClone(repoURL, targetDir string) {
 			clonedDir, err := git.CloneWithIdentity(repoURL, targetDir, acc.GitUserName, acc.GitEmail)
 			if err != nil {
 				spinner.StopWithError(fmt.Sprintf("Clone failed: %v", err))
+				exitStatus = 1
 				return
 			}
 
@@ -69,6 +70,7 @@ func runClone(repoURL, targetDir string) {
 	clonedDir, err := git.Clone(repoURL, targetDir)
 	if err != nil {
 		spinner.StopWithError(fmt.Sprintf("Clone failed: %v", err))
+		exitStatus = 1
 		return
 	}
 

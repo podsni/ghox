@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/dwirx/ghex/internal/account"
-	"github.com/dwirx/ghex/internal/config"
+	"github.com/podsni/ghox/internal/account"
+	"github.com/podsni/ghox/internal/config"
 )
 
 // Table column widths
@@ -64,13 +64,13 @@ func RenderAccountTable(accounts []config.Account, activeAccount string, healthS
 	// Render rows
 	for _, acc := range accounts {
 		isActive := strings.EqualFold(acc.Name, activeAccount)
-		
+
 		// Get health status
 		var healthStatus *config.HealthStatus
 		if healthStatuses != nil {
 			healthStatus = healthStatuses[acc.Name]
 		}
-		
+
 		row := buildAccountRow(acc, isActive, healthStatus)
 		sb.WriteString(renderTableRow(row, isActive))
 		sb.WriteString("\n")
@@ -82,7 +82,7 @@ func RenderAccountTable(accounts []config.Account, activeAccount string, healthS
 // RenderEmptyAccountList returns message for empty account list
 func RenderEmptyAccountList() string {
 	return WarningStyle.Render("No accounts configured") + "\n" +
-		AccentStyle.Render("ℹ ") + TextStyle.Render("Run 'ghex add' to add your first account")
+		AccentStyle.Render("ℹ ") + TextStyle.Render("Run 'ghox add' to add your first account")
 }
 
 // buildAccountRow creates a table row from account data

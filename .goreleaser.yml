@@ -3,15 +3,17 @@
 
 version: 2
 
+project_name: ghox
+
 before:
   hooks:
     - go mod tidy
     - go generate ./...
 
 builds:
-  - id: ghex
-    main: ./cmd/ghex
-    binary: ghex
+  - id: ghox
+    main: ./cmd/ghox
+    binary: ghox
     env:
       - CGO_ENABLED=0
     goos:
@@ -21,6 +23,8 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w
       - -X main.Version={{.Version}}
@@ -29,14 +33,14 @@ builds:
 
 archives:
   - id: default
-    format: tar.gz
+    formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}-
       {{- .Os }}-
       {{- .Arch }}
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
     files:
       - README.md
       - LICENSE
@@ -75,13 +79,13 @@ changelog:
 
 release:
   github:
-    owner: dwirx
-    name: ghex
+    owner: podsni
+    name: ghox
   draft: false
   prerelease: auto
   mode: replace
   header: |
-    ## GHEX {{ .Tag }}
+    ## GHOX {{ .Tag }}
     
     GitHub Account Switcher & Universal Downloader
     
@@ -90,34 +94,34 @@ release:
     **Quick Install:**
     ```bash
     # Linux/macOS
-    curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh | bash
     
     # Windows (PowerShell)
-    iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.ps1 | iex
+    iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
     ```
   footer: |
     ---
     
-    **Full Changelog**: https://github.com/dwirx/ghex/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full Changelog**: https://github.com/podsni/ghox/compare/{{ .PreviousTag }}...{{ .Tag }}
     
     **Checksums**: See `checksums.txt` for SHA256 checksums of all binaries.
 
 # Homebrew tap (optional - for future)
 # brews:
 #   - repository:
-#       owner: dwirx
+#       owner: podsni
 #       name: homebrew-tap
-#     homepage: https://github.com/dwirx/ghex
+#     homepage: https://github.com/podsni/ghox
 #     description: GitHub Account Switcher & Universal Downloader
 #     license: MIT
 #     install: |
-#       bin.install "ghex"
+#       bin.install "ghox"
 
 # Scoop bucket (optional - for future)
 # scoops:
 #   - repository:
-#       owner: dwirx
+#       owner: podsni
 #       name: scoop-bucket
-#     homepage: https://github.com/dwirx/ghex
+#     homepage: https://github.com/podsni/ghox
 #     description: GitHub Account Switcher & Universal Downloader
 #     license: MIT

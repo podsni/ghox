@@ -3,8 +3,11 @@ package platform
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+var windowsEnvPattern = regexp.MustCompile(`%[^%]+%`)
 
 // GetHomeDir returns the user's home directory
 func GetHomeDir() string {
@@ -85,15 +88,23 @@ func ExpandPath(path string) string {
 	// Expand environment variables
 	if IsWindows() {
 		// Windows: %VAR%
-		path = os.Expand(path, func(key string) string {
-			return os.Getenv(key)
-		})
+		path = expandWindowsEnv(path)
 	} else {
 		// Unix: $VAR or ${VAR}
 		path = os.ExpandEnv(path)
 	}
 
 	return path
+}
+
+// expandWindowsEnv expands %VAR% references; unknown variables are left as they are
+func expandWindowsEnv(path string) string {
+	return windowsEnvPattern.ReplaceAllStringFunc(path, func(m string) string {
+		if val, ok := os.LookupEnv(m[1 : len(m)-1]); ok {
+			return val
+		}
+		return m
+	})
 }
 
 // EnsureDir creates a directory if it doesn't exist

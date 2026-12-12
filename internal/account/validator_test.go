@@ -3,7 +3,7 @@ package account
 import (
 	"testing"
 
-	"github.com/dwirx/ghex/internal/config"
+	"github.com/podsni/ghox/internal/config"
 )
 
 // TestNewDuplicateValidator tests validator creation

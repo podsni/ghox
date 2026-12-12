@@ -2,13 +2,13 @@
 
 ## Overview
 
-Fitur Self-Update memungkinkan ghex untuk mengupdate dirinya sendiri ke versi terbaru dari GitHub Releases. Fitur ini menggunakan GitHub Releases API untuk memeriksa versi terbaru, mengunduh binary yang sesuai dengan platform, memverifikasi integritas file, dan mengganti binary yang sedang berjalan.
+Fitur Self-Update memungkinkan ghox untuk mengupdate dirinya sendiri ke versi terbaru dari GitHub Releases. Fitur ini menggunakan GitHub Releases API untuk memeriksa versi terbaru, mengunduh binary yang sesuai dengan platform, memverifikasi integritas file, dan mengganti binary yang sedang berjalan.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[ghex update] --> B{Check Latest Version}
+    A[ghox update] --> B{Check Latest Version}
     B --> C[GitHub Releases API]
     C --> D{Compare Versions}
     D -->|Newer Available| E[Download Binary]
@@ -19,7 +19,7 @@ flowchart TD
     H --> J[Replace Binary]
     J --> K[Show Success]
     
-    L[ghex update --rollback] --> M{Backup Exists?}
+    L[ghox update --rollback] --> M{Backup Exists?}
     M -->|Yes| N[Restore Backup]
     M -->|No| O[Show Error]
 ```
@@ -34,9 +34,9 @@ sequenceDiagram
     participant GitHub API
     participant FileSystem
 
-    User->>CLI: ghex update
+    User->>CLI: ghox update
     CLI->>Updater: CheckForUpdate()
-    Updater->>GitHub API: GET /repos/dwirx/ghex/releases/latest
+    Updater->>GitHub API: GET /repos/podsni/ghox/releases/latest
     GitHub API-->>Updater: Release Info (version, assets, notes)
     Updater->>Updater: CompareVersions(current, latest)
     
@@ -192,10 +192,10 @@ func VerifyChecksum(filePath string, expectedChecksum string) error
 func SetExecutable(filePath string) error
 ```
 
-### 5. CLI Command (`cmd/ghex/commands/update.go`)
+### 5. CLI Command (`cmd/ghox/commands/update.go`)
 
 ```go
-// cmd/ghex/commands/update.go
+// cmd/ghox/commands/update.go
 
 package commands
 
@@ -220,11 +220,11 @@ func NewUpdateCmd() *cobra.Command
   "name": "Release v1.1.0",
   "body": "## What's Changed\n- Feature A\n- Bug fix B",
   "published_at": "2024-01-15T10:00:00Z",
-  "html_url": "https://github.com/dwirx/ghex/releases/tag/v1.1.0",
+  "html_url": "https://github.com/podsni/ghox/releases/tag/v1.1.0",
   "assets": [
     {
-      "name": "ghex-linux-amd64.tar.gz",
-      "browser_download_url": "https://github.com/.../ghex-linux-amd64.tar.gz",
+      "name": "ghox-linux-amd64.tar.gz",
+      "browser_download_url": "https://github.com/.../ghox-linux-amd64.tar.gz",
       "size": 5242880,
       "content_type": "application/gzip"
     },
@@ -242,17 +242,17 @@ func NewUpdateCmd() *cobra.Command
 
 | Platform | Architecture | Asset Name |
 |----------|--------------|------------|
-| Linux | amd64 | `ghex-linux-amd64.tar.gz` |
-| Linux | arm64 | `ghex-linux-arm64.tar.gz` |
-| macOS | amd64 | `ghex-darwin-amd64.tar.gz` |
-| macOS | arm64 | `ghex-darwin-arm64.tar.gz` |
-| Windows | amd64 | `ghex-windows-amd64.zip` |
-| Windows | arm64 | `ghex-windows-arm64.zip` |
+| Linux | amd64 | `ghox-linux-amd64.tar.gz` |
+| Linux | arm64 | `ghox-linux-arm64.tar.gz` |
+| macOS | amd64 | `ghox-darwin-amd64.tar.gz` |
+| macOS | arm64 | `ghox-darwin-arm64.tar.gz` |
+| Windows | amd64 | `ghox-windows-amd64.zip` |
+| Windows | arm64 | `ghox-windows-arm64.zip` |
 
 ### Backup File Location
 
-- Unix: `~/.ghex/backup/ghex.backup`
-- Windows: `%APPDATA%\ghex\backup\ghex.exe.backup`
+- Unix: `~/.ghox/backup/ghox.backup`
+- Windows: `%APPDATA%\ghox\backup\ghox.exe.backup`
 
 ## Correctness Properties
 

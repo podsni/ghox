@@ -2,12 +2,13 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
-	"github.com/dwirx/ghex/internal/account"
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/ssh"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/account"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/ssh"
+	"github.com/podsni/ghox/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -36,7 +37,7 @@ func NewLogCmd() *cobra.Command {
 func runHealthCheck() {
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
@@ -54,6 +55,8 @@ func runHealthCheck() {
 	}
 
 	// Track summary
+	checkedAt := time.Now().UTC().Format(time.RFC3339)
+	var statuses []config.HealthStatus
 	total := len(cfg.Accounts)
 	healthy := 0
 	warnings := 0
@@ -66,6 +69,7 @@ func runHealthCheck() {
 		fmt.Printf("\n%s %s %s (%s)\n", ui.Primary("Checking:"), acc.Name, platform.Icon, platform.Name)
 
 		accountHealthy := true
+		status := config.HealthStatus{AccountName: acc.Name, LastChecked: checkedAt}
 
 		if acc.SSH != nil {
 			expandedPath := ExpandKeyPath(acc.SSH.KeyPath)
@@ -74,10 +78,15 @@ func runHealthCheck() {
 			spinner.Start()
 
 			ok, msg, _ := ssh.TestConnectionWithKey(platform.Host, expandedPath)
+			status.SshValid = &ok
+			if !ok {
+				status.SshError = msg
+			}
 			if ok {
 				spinner.StopWithSuccess(fmt.Sprintf("  SSH: %s", msg))
 			} else {
 				spinner.StopWithError(fmt.Sprintf("  SSH: %s", msg))
+				exitStatus = 1
 				accountHealthy = false
 			}
 		}
@@ -86,14 +95,25 @@ func runHealthCheck() {
 			spinner := ui.NewSpinner("  Testing Token...")
 			spinner.Start()
 
-			ok, msg, _ := git.TestTokenAuth(acc.Token.Username, acc.Token.Token)
+			domain, apiURL := "", ""
+			if acc.Platform != nil {
+				domain, apiURL = acc.Platform.Domain, acc.Platform.ApiUrl
+			}
+			ok, msg, _ := git.TestTokenAuthForPlatform(platform.Type, domain, apiURL, acc.Token.Username, acc.Token.Token)
+			status.TokenValid = &ok
+			if !ok {
+				status.TokenError = msg
+			}
 			if ok {
 				spinner.StopWithSuccess(fmt.Sprintf("  Token: %s", msg))
 			} else {
 				spinner.StopWithError(fmt.Sprintf("  Token: %s", msg))
+				exitStatus = 1
 				accountHealthy = false
 			}
 		}
+
+		statuses = append(statuses, status)
 
 		if accountHealthy {
 			healthy++
@@ -102,6 +122,16 @@ func runHealthCheck() {
 		} else {
 			errors++
 		}
+	}
+
+	// Remember the results so that "list" can show health indicators
+	cfg.HealthChecks = statuses
+	cfg.LastHealthCheck = checkedAt
+	if err := config.Save(cfg); err != nil {
+		ui.ShowWarning(fmt.Sprintf("Could not save health results: %v", err))
+	}
+	if errors > 0 {
+		exitStatus = 1
 	}
 
 	// Show summary
@@ -123,7 +153,7 @@ func runHealthCheck() {
 func runActivityLog() {
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
@@ -145,7 +175,7 @@ func runActivityLog() {
 
 		fmt.Printf("%s %s %s %s",
 			status,
-			ui.Dim(entry.Timestamp[:19]),
+			ui.Dim(shortTimestamp(entry.Timestamp)),
 			ui.Primary(entry.Action),
 			entry.AccountName,
 		)
@@ -158,4 +188,13 @@ func runActivityLog() {
 		}
 		fmt.Println()
 	}
+}
+
+// shortTimestamp trims an RFC3339 timestamp to "2006-01-02T15:04:05"; shorter
+// (hand-edited or corrupt) values are returned as they are instead of panicking.
+func shortTimestamp(ts string) string {
+	if len(ts) >= 19 {
+		return ts[:19]
+	}
+	return ts
 }

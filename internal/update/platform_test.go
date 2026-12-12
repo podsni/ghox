@@ -10,12 +10,12 @@ func TestGetAssetName(t *testing.T) {
 		arch     string
 		expected string
 	}{
-		{"linux", "amd64", "ghex-linux-amd64.tar.gz"},
-		{"linux", "arm64", "ghex-linux-arm64.tar.gz"},
-		{"darwin", "amd64", "ghex-darwin-amd64.tar.gz"},
-		{"darwin", "arm64", "ghex-darwin-arm64.tar.gz"},
-		{"windows", "amd64", "ghex-windows-amd64.zip"},
-		{"windows", "arm64", "ghex-windows-arm64.zip"},
+		{"linux", "amd64", "ghox-linux-amd64.tar.gz"},
+		{"linux", "arm64", "ghox-linux-arm64.tar.gz"},
+		{"darwin", "amd64", "ghox-darwin-amd64.tar.gz"},
+		{"darwin", "arm64", "ghox-darwin-arm64.tar.gz"},
+		{"windows", "amd64", "ghox-windows-amd64.zip"},
+		{"windows", "arm64", "ghox-windows-arm64.zip"},
 	}
 
 	for _, tt := range tests {
@@ -57,9 +57,9 @@ func TestIsSupportedPlatform(t *testing.T) {
 func TestSelectAssetForPlatform(t *testing.T) {
 	release := &ReleaseInfo{
 		Assets: []Asset{
-			{Name: "ghex-linux-amd64.tar.gz", DownloadURL: "https://example.com/linux-amd64"},
-			{Name: "ghex-darwin-arm64.tar.gz", DownloadURL: "https://example.com/darwin-arm64"},
-			{Name: "ghex-windows-amd64.zip", DownloadURL: "https://example.com/windows-amd64"},
+			{Name: "ghox-linux-amd64.tar.gz", DownloadURL: "https://example.com/linux-amd64"},
+			{Name: "ghox-darwin-arm64.tar.gz", DownloadURL: "https://example.com/darwin-arm64"},
+			{Name: "ghox-windows-amd64.zip", DownloadURL: "https://example.com/windows-amd64"},
 			{Name: "checksums.txt", DownloadURL: "https://example.com/checksums"},
 		},
 	}
@@ -69,8 +69,8 @@ func TestSelectAssetForPlatform(t *testing.T) {
 	if err != nil {
 		t.Errorf("SelectAssetForPlatform failed: %v", err)
 	}
-	if asset.Name != "ghex-linux-amd64.tar.gz" {
-		t.Errorf("Expected ghex-linux-amd64.tar.gz, got %s", asset.Name)
+	if asset.Name != "ghox-linux-amd64.tar.gz" {
+		t.Errorf("Expected ghox-linux-amd64.tar.gz, got %s", asset.Name)
 	}
 
 	// Test not found

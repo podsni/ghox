@@ -4,8 +4,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/platform"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/platform"
 )
 
 // Health indicator symbols

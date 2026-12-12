@@ -17,120 +17,88 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.21'
-
       - name: Get version
         id: version
         run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "Version: ${VERSION}"
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Build all platforms
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          VERSION_NUM="${VERSION#v}"
-          
-          platforms=(
-            "linux amd64"
-            "linux arm64"
-            "darwin amd64"
-            "darwin arm64"
-            "windows amd64"
-            "windows arm64"
-          )
-          
-          mkdir -p dist
-          
-          for platform in "${platforms[@]}"; do
-            read -r GOOS GOARCH <<< "$platform"
-            
-            EXT=""
-            ARCHIVE_EXT=".tar.gz"
-            if [ "$GOOS" = "windows" ]; then
-              EXT=".exe"
-              ARCHIVE_EXT=".zip"
-            fi
-            
-            BINARY="ghex${EXT}"
-            ARCHIVE="ghex-${GOOS}-${GOARCH}${ARCHIVE_EXT}"
-            
-            echo "Building ${GOOS}/${GOARCH}..."
-            
-            CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build \
-              -ldflags="-s -w -X main.Version=${VERSION_NUM}" \
-              -o ${BINARY} ./cmd/ghex
-            
-            if [ "$GOOS" = "windows" ]; then
-              zip dist/${ARCHIVE} ${BINARY} README.md LICENSE
-            else
-              tar -czvf dist/${ARCHIVE} ${BINARY} README.md LICENSE
-            fi
-            
-            rm ${BINARY}
-          done
-          
-          # Generate checksums
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Build release archives
+        run: scripts/build-release.sh "${{ steps.version.outputs.version }}"
+
+      - name: Check archives
+        run: |
           cd dist
-          sha256sum ghex-* > checksums.txt
-          cat checksums.txt
+          sha256sum -c checksums.txt
+          for f in ghox-linux-amd64.tar.gz ghox-linux-arm64.tar.gz ghox-darwin-amd64.tar.gz ghox-darwin-arm64.tar.gz ghox-windows-amd64.zip ghox-windows-arm64.zip; do
+            test -s "$f" || { echo "missing $f"; exit 1; }
+          done
+          unzip -l ghox-windows-amd64.zip | grep -q ' ghox.exe$'
+          tar -xzf ghox-linux-amd64.tar.gz ghox
+          ./ghox --version
+          rm ghox
 
-      - name: Generate changelog
-        id: changelog
+      - name: Generate release notes
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          
-          cat > RELEASE_NOTES.md << EOF
-          ## What's Changed
-          
-          EOF
-          
-          if [ -n "$PREV_TAG" ]; then
-            git log ${PREV_TAG}..HEAD --pretty=format:"- %s" >> RELEASE_NOTES.md
-          else
-            git log --pretty=format:"- %s" -10 >> RELEASE_NOTES.md
-          fi
-          
-          cat >> RELEASE_NOTES.md << 'EOF'
-          
+          PREV_TAG=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || echo "")
+          {
+            echo "## What's Changed"
+            echo
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..${GITHUB_REF_NAME}" --pretty=format:"- %s"
+            else
+              git log "${GITHUB_REF_NAME}" --pretty=format:"- %s" -10
+            fi
+            echo
+            echo
+            cat <<'EOF'
           ## Installation
-          
-          ### Quick Install
-          
-          **Linux/macOS:**
+
+          **Linux / macOS**
           ```bash
-          curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.sh | bash
+          curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh | bash
           ```
-          
-          **Windows (PowerShell):**
+
+          **Windows (PowerShell)**
           ```powershell
-          iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.ps1 | iex
+          iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
           ```
-          
-          ### Self-Update
-          
-          If you already have ghex installed:
-          ```bash
-          ghex update
-          ```
-          
-          ## Checksums
-          
-          See `checksums.txt` for SHA256 checksums.
+
+          | Platform | Asset |
+          |----------|-------|
+          | Linux x64 | `ghox-linux-amd64.tar.gz` |
+          | Linux ARM64 | `ghox-linux-arm64.tar.gz` |
+          | macOS Intel | `ghox-darwin-amd64.tar.gz` |
+          | macOS Apple Silicon | `ghox-darwin-arm64.tar.gz` |
+          | Windows x64 | `ghox-windows-amd64.zip` |
+          | Windows ARM64 | `ghox-windows-arm64.zip` |
+
+          Already installed? Run `ghox update`.
+
+          SHA256 checksums for all archives are in `checksums.txt`.
           EOF
+          } > RELEASE_NOTES.md
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
-          name: GHEX ${{ steps.version.outputs.version }}
+          name: GHOX ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
           draft: false
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
           files: |
-            dist/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt

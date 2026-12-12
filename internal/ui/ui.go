@@ -1,20 +1,23 @@
 package ui
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
 )
 
-// ASCII art title for GHEX
+// ASCII art title for GHOX
 const asciiTitle = `
-  ██████╗ ██╗  ██╗███████╗██╗  ██╗
- ██╔════╝ ██║  ██║██╔════╝╚██╗██╔╝
- ██║  ███╗███████║█████╗   ╚███╔╝ 
- ██║   ██║██╔══██║██╔══╝   ██╔██╗ 
- ╚██████╔╝██║  ██║███████╗██╔╝ ██╗
-  ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝`
+ ██████╗ ██╗  ██╗ ██████╗ ██╗  ██╗
+██╔════╝ ██║  ██║██╔═══██╗╚██╗██╔╝
+██║  ███╗███████║██║   ██║ ╚███╔╝ 
+██║   ██║██╔══██║██║   ██║ ██╔██╗ 
+╚██████╔╝██║  ██║╚██████╔╝██╔╝ ██╗
+ ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝`
 
 // ShowTitle displays the application title
 func ShowTitle() {
@@ -126,21 +129,29 @@ func ShowIndentedKeyValue(key, value string, indent int) {
 	fmt.Printf("%s%s: %s\n", prefix, MutedStyle.Render(key), TextStyle.Render(value))
 }
 
+// stdin is shared by all prompts so that buffered input (for example when
+// answers are piped in) is never lost between two prompts.
+var stdin = bufio.NewReader(os.Stdin)
+
+// readLine reads a full line from stdin (spaces are kept) without the line ending.
+// At EOF it returns whatever was read, possibly an empty string.
+func readLine() string {
+	line, _ := stdin.ReadString('\n')
+	return strings.TrimSpace(line)
+}
+
 // Confirm prompts for yes/no confirmation
 func Confirm(message string) bool {
 	fmt.Printf("%s %s [y/N]: ", PrimaryStyle.Render("◉"), TextStyle.Render(message))
-	var response string
-	_, _ = fmt.Scanln(&response)
-	response = strings.ToLower(strings.TrimSpace(response))
+	response := strings.ToLower(readLine())
 	return response == "y" || response == "yes"
 }
 
-// Prompt prompts for text input
+// Prompt prompts for text input. The whole line is returned, so values with
+// spaces (for example a git user.name like "Jane Doe") work.
 func Prompt(message string) string {
 	fmt.Printf("%s %s: ", PrimaryStyle.Render("◇"), TextStyle.Render(message))
-	var response string
-	_, _ = fmt.Scanln(&response)
-	return strings.TrimSpace(response)
+	return readLine()
 }
 
 // PromptWithDefault prompts for text input with a default value
@@ -150,19 +161,24 @@ func PromptWithDefault(message, defaultValue string) string {
 	} else {
 		fmt.Printf("%s %s: ", PrimaryStyle.Render("◇"), TextStyle.Render(message))
 	}
-	var response string
-	_, _ = fmt.Scanln(&response)
-	response = strings.TrimSpace(response)
+	response := readLine()
 	if response == "" {
 		return defaultValue
 	}
 	return response
 }
 
-// PromptPassword prompts for password input (note: this doesn't hide input in basic implementation)
+// PromptPassword prompts for secret input. When stdin is a terminal the input
+// is not echoed.
 func PromptPassword(message string) string {
 	fmt.Printf("%s %s: ", PrimaryStyle.Render("◇"), TextStyle.Render(message))
-	var response string
-	_, _ = fmt.Scanln(&response)
-	return strings.TrimSpace(response)
+	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
+		secret, err := term.ReadPassword(fd)
+		fmt.Println()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(secret))
+	}
+	return readLine()
 }

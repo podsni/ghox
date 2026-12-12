@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/platform"
-	"github.com/dwirx/ghex/internal/ssh"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/platform"
+	"github.com/podsni/ghox/internal/ssh"
 )
 
 // Manager handles account operations
@@ -23,6 +23,11 @@ func NewManager(cfg *config.AppConfig) *Manager {
 
 // Add adds a new account to the configuration
 func (m *Manager) Add(account config.Account) error {
+	account.Name = strings.TrimSpace(account.Name)
+	if account.Name == "" {
+		return fmt.Errorf("account name is required")
+	}
+
 	// Check for duplicate name
 	for _, a := range m.cfg.Accounts {
 		if strings.EqualFold(a.Name, account.Name) {
@@ -96,12 +101,10 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 		return fmt.Errorf("failed to get remote URL: %w", err)
 	}
 
-	owner, repo, err := git.ParseRepoFromURL(remoteURL)
+	repoFullPath, err := git.RepoPathFromURL(remoteURL)
 	if err != nil {
 		return fmt.Errorf("failed to parse remote URL: %w", err)
 	}
-
-	repoFullPath := fmt.Sprintf("%s/%s", owner, repo)
 
 	// Get platform info
 	platformType := "github"
@@ -141,7 +144,7 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 		}
 
 		// Set up credential store
-		if err := git.EnsureCredentialStore(); err != nil {
+		if err := git.EnsureCredentialStore(repoPath); err != nil {
 			return fmt.Errorf("failed to set up credential store: %w", err)
 		}
 
@@ -180,12 +183,20 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 	return nil
 }
 
+// MaxActivityLogEntries is the number of activity log entries kept in the config
+const MaxActivityLogEntries = 500
+
 // LogActivity adds an activity log entry
 func (m *Manager) LogActivity(entry config.ActivityLogEntry) {
 	if entry.Timestamp == "" {
 		entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
 	m.cfg.ActivityLog = append(m.cfg.ActivityLog, entry)
+
+	// Keep the config file from growing without bound
+	if extra := len(m.cfg.ActivityLog) - MaxActivityLogEntries; extra > 0 {
+		m.cfg.ActivityLog = append([]config.ActivityLogEntry(nil), m.cfg.ActivityLog[extra:]...)
+	}
 }
 
 // GetRecentActivity returns the most recent activity entries

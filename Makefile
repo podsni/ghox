@@ -1,42 +1,59 @@
-BINARY_NAME=ghex
+BINARY_NAME=ghox
 VERSION=$(shell cat VERSION 2>/dev/null || echo "1.0.0")
 LDFLAGS=-ldflags "-X main.Version=$(VERSION)"
 
-.PHONY: all build build-all clean test run
+.PHONY: all build build-all clean test vet check run
 
 all: build
 
 build:
-	go build $(LDFLAGS) -o build/$(BINARY_NAME) ./cmd/ghex
+	go build $(LDFLAGS) -o build/$(BINARY_NAME) ./cmd/ghox
 
 build-linux-amd64:
-	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-linux-amd64 ./cmd/ghex
+	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-linux-amd64 ./cmd/ghox
 
 build-linux-arm64:
-	GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-linux-arm64 ./cmd/ghex
+	GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-linux-arm64 ./cmd/ghox
 
 build-darwin-amd64:
-	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-darwin-amd64 ./cmd/ghex
+	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-darwin-amd64 ./cmd/ghox
 
 build-darwin-arm64:
-	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-darwin-arm64 ./cmd/ghex
+	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-darwin-arm64 ./cmd/ghox
 
 build-windows-amd64:
-	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-windows-amd64.exe ./cmd/ghex
+	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-windows-amd64.exe ./cmd/ghox
 
-build-all: build-linux-amd64 build-linux-arm64 build-darwin-amd64 build-darwin-arm64 build-windows-amd64
+build-windows-arm64:
+	GOOS=windows GOARCH=arm64 go build $(LDFLAGS) -o build/$(BINARY_NAME)-windows-arm64.exe ./cmd/ghox
+
+build-all: build-linux-amd64 build-linux-arm64 build-darwin-amd64 build-darwin-arm64 build-windows-amd64 build-windows-arm64
+
+# Release archives + checksums.txt in dist/ (same script the release workflows use)
+release-archives:
+	scripts/build-release.sh $(VERSION)
+
+vet-all:
+	for t in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do \
+		GOOS=$${t%/*} GOARCH=$${t#*/} go vet ./... || exit 1; \
+	done
 
 clean:
 	rm -rf build/
 
 test:
-	go test -v ./...
+	go test -race ./...
+
+vet:
+	go vet ./...
+
+check: vet test
 
 test-prop:
 	go test -v -run "Prop" ./...
 
 run:
-	go run ./cmd/ghex
+	go run ./cmd/ghox
 
 deps:
 	go mod download
@@ -52,7 +69,7 @@ checksums:
 	cd build && sha256sum $(BINARY_NAME)-* > checksums.txt
 
 install: build
-	cp build/$(BINARY_NAME) /usr/local/bin/
+	install -m 0755 build/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
 
 uninstall:
 	rm -f /usr/local/bin/$(BINARY_NAME)
@@ -94,7 +111,7 @@ tag:
 
 # Help
 help:
-	@echo "GHEX Makefile"
+	@echo "GHOX Makefile"
 	@echo ""
 	@echo "Usage:"
 	@echo "  make build          Build for current platform"

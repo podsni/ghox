@@ -47,21 +47,22 @@ func GetCurrentBinaryPath() (string, error) {
 
 // getBackupPath returns the backup file path based on platform
 func getBackupPath() string {
-	var baseDir string
-
 	if runtime.GOOS == "windows" {
-		baseDir = os.Getenv("APPDATA")
+		baseDir := os.Getenv("APPDATA")
 		if baseDir == "" {
 			baseDir = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Roaming")
 		}
-		return filepath.Join(baseDir, "ghex", "backup", "ghex.exe.backup")
+		return filepath.Join(baseDir, "ghox", "backup", "ghox.exe.backup")
 	}
 
 	// Unix-like systems
-	homeDir, _ := os.UserHomeDir()
-	return filepath.Join(homeDir, ".ghex", "backup", "ghex.backup")
+	homeDir, err := os.UserHomeDir()
+	if err != nil || homeDir == "" {
+		// Never fall back to a path relative to the current directory
+		homeDir = os.TempDir()
+	}
+	return filepath.Join(homeDir, ".ghox", "backup", "ghox.backup")
 }
-
 
 // Backup creates a backup of the current binary
 func (m *BinaryManager) Backup() error {
@@ -116,49 +117,79 @@ func (m *BinaryManager) Replace(newBinaryPath string) error {
 	return m.replaceUnix(newBinaryPath)
 }
 
-// replaceUnix handles binary replacement on Unix systems
-// Linux doesn't allow writing to a running executable ("text file busy" error)
-// Solution: remove the old file first, then copy the new one
+// replaceUnix handles binary replacement on Unix systems.
+// The new binary is copied next to the old one and then renamed over it:
+// rename is atomic and works while the old executable is running (no
+// "text file busy"), and a failed copy never leaves the install missing.
 func (m *BinaryManager) replaceUnix(newBinaryPath string) error {
-	// Remove the current binary first (this is allowed even while running)
-	if err := os.Remove(m.BinaryPath); err != nil {
-		return fmt.Errorf("failed to remove current binary: %w", err)
+	tmpPath := m.BinaryPath + ".new"
+	_ = os.Remove(tmpPath)
+
+	if err := copyFile(newBinaryPath, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to stage new binary: %w", err)
 	}
 
-	// Copy new binary to destination
-	if err := copyFile(newBinaryPath, m.BinaryPath); err != nil {
-		return fmt.Errorf("failed to replace binary: %w", err)
-	}
-
-	// Set executable permissions
-	if err := SetExecutable(m.BinaryPath); err != nil {
+	if err := SetExecutable(tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to set permissions: %w", err)
+	}
+
+	if err := os.Rename(tmpPath, m.BinaryPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to replace binary: %w", err)
 	}
 
 	return nil
 }
 
-
 // replaceWindows handles binary replacement on Windows
 // Windows doesn't allow replacing a running executable directly
+//
+// A running .exe cannot be overwritten or deleted, but it can be renamed. The
+// new binary is staged next to the old one first (so a failed copy changes
+// nothing), the running binary is moved aside to <name>.old and the staged
+// file is renamed into place. The .old file is removed by CleanupOldBinary on
+// the next start.
 func (m *BinaryManager) replaceWindows(newBinaryPath string) error {
-	// Rename current binary to .old
+	newPath := m.BinaryPath + ".new"
 	oldPath := m.BinaryPath + ".old"
+	_ = os.Remove(newPath)
+
+	if err := copyFile(newBinaryPath, newPath); err != nil {
+		_ = os.Remove(newPath)
+		return fmt.Errorf("failed to stage new binary: %w", err)
+	}
+
+	// A leftover .old from an earlier update would make the rename fail
+	_ = os.Remove(oldPath)
 	if err := os.Rename(m.BinaryPath, oldPath); err != nil {
-		return fmt.Errorf("failed to rename current binary: %w", err)
+		_ = os.Remove(newPath)
+		return fmt.Errorf("failed to move current binary aside: %w", err)
 	}
 
-	// Copy new binary to destination
-	if err := copyFile(newBinaryPath, m.BinaryPath); err != nil {
-		// Try to restore old binary
+	if err := os.Rename(newPath, m.BinaryPath); err != nil {
 		_ = os.Rename(oldPath, m.BinaryPath)
-		return fmt.Errorf("failed to copy new binary: %w", err)
+		_ = os.Remove(newPath)
+		return fmt.Errorf("failed to install new binary: %w", err)
 	}
 
-	// Remove old binary (may fail if still in use, that's ok)
-	os.Remove(oldPath)
-
+	// Succeeds only when the old binary is no longer running
+	_ = os.Remove(oldPath)
 	return nil
+}
+
+// CleanupOldBinary removes the <exe>.old file a previous Windows self-update
+// could not delete while it was running. It is a no-op elsewhere.
+func CleanupOldBinary() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	_ = os.Remove(exe + ".old")
 }
 
 // SetExecutable sets executable permissions on Unix systems
@@ -171,7 +202,7 @@ func SetExecutable(filePath string) error {
 }
 
 // copyFile copies a file from src to dst
-func copyFile(src, dst string) error {
+func copyFile(src, dst string) (err error) {
 	srcFile, err := os.Open(src)
 	if err != nil {
 		return err
@@ -185,13 +216,17 @@ func copyFile(src, dst string) error {
 	}
 
 	// Create destination file
-	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode().Perm())
 	if err != nil {
 		return err
 	}
-	defer dstFile.Close()
+	// Report close errors too: they can be the only sign of a failed write
+	defer func() {
+		if cerr := dstFile.Close(); err == nil {
+			err = cerr
+		}
+	}()
 
-	// Copy content
 	_, err = io.Copy(dstFile, srcFile)
 	return err
 }
@@ -201,7 +236,7 @@ func CheckWritePermission(path string) error {
 	dir := filepath.Dir(path)
 
 	// Try to create a temp file in the directory
-	tmpFile := filepath.Join(dir, ".ghex_permission_check")
+	tmpFile := filepath.Join(dir, ".ghox_permission_check")
 	f, err := os.Create(tmpFile)
 	if err != nil {
 		return fmt.Errorf("%w: cannot write to %s", ErrPermissionDenied, dir)

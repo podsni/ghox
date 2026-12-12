@@ -55,7 +55,7 @@
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 5. Create uninstall command
-  - [ ] 5.1 Create `cmd/ghex/commands/uninstall.go`
+  - [ ] 5.1 Create `cmd/ghox/commands/uninstall.go`
     - Define cobra command with flags (--force, --purge, --keep-config, --dry-run)
     - Implement confirmation prompt using existing UI package
     - Implement config removal prompt

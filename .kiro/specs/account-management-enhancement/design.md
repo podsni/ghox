@@ -2,7 +2,7 @@
 
 ## Overview
 
-Dokumen ini menjelaskan desain teknis untuk penyempurnaan fitur manajemen akun pada GHEX. Fokus utama adalah meningkatkan tampilan daftar akun, deteksi akun aktif yang lebih akurat, validasi duplikasi yang komprehensif, dan dukungan multi-platform yang konsisten.
+Dokumen ini menjelaskan desain teknis untuk penyempurnaan fitur manajemen akun pada GHOX. Fokus utama adalah meningkatkan tampilan daftar akun, deteksi akun aktif yang lebih akurat, validasi duplikasi yang komprehensif, dan dukungan multi-platform yang konsisten.
 
 ## Architecture
 

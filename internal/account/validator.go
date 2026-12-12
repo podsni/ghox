@@ -3,7 +3,7 @@ package account
 import (
 	"strings"
 
-	"github.com/dwirx/ghex/internal/config"
+	"github.com/podsni/ghox/internal/config"
 )
 
 // ValidationResult contains duplicate check results

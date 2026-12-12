@@ -25,7 +25,7 @@ func GetAssetName(os, arch string) string {
 	if os == "windows" {
 		ext = ".zip"
 	}
-	return fmt.Sprintf("ghex-%s-%s%s", os, arch, ext)
+	return fmt.Sprintf("ghox-%s-%s%s", os, arch, ext)
 }
 
 // GetCurrentAssetName returns the asset name for the current platform
@@ -48,15 +48,22 @@ func SelectAssetForPlatform(release *ReleaseInfo, os, arch string) (*Asset, erro
 		}
 	}
 
-	// Try alternative naming patterns
-	alternatives := []string{
-		fmt.Sprintf("ghex_%s_%s", os, arch),
-		fmt.Sprintf("ghex-%s-%s", os, arch),
+	// Try alternative naming patterns, including the pre-rename "ghex" names.
+	// Only real archives qualify (not checksum or signature files that share
+	// the same prefix).
+	ext := GetArchiveExtension(os)
+	var alternatives []string
+	for _, name := range []string{DefaultBinaryName, LegacyBinaryName} {
+		alternatives = append(alternatives,
+			fmt.Sprintf("%s_%s_%s", name, os, arch),
+			fmt.Sprintf("%s-%s-%s", name, os, arch),
+		)
 	}
 
-	for i := range release.Assets {
-		for _, alt := range alternatives {
-			if strings.HasPrefix(release.Assets[i].Name, alt) {
+	for _, alt := range alternatives {
+		for i := range release.Assets {
+			assetName := release.Assets[i].Name
+			if strings.HasPrefix(assetName, alt) && strings.HasSuffix(assetName, ext) {
 				return &release.Assets[i], nil
 			}
 		}
@@ -64,7 +71,6 @@ func SelectAssetForPlatform(release *ReleaseInfo, os, arch string) (*Asset, erro
 
 	return nil, fmt.Errorf("%w: %s/%s", ErrAssetNotFound, os, arch)
 }
-
 
 // IsSupportedPlatform checks if the given OS/Arch combination is supported
 func IsSupportedPlatform(os, arch string) bool {

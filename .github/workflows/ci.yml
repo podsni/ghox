@@ -5,63 +5,69 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    name: Test
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version-file: go.mod
 
-      - name: Cache Go modules
-        uses: actions/cache@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+      - name: Vet
+        run: go vet ./...
 
-      - name: Download dependencies
-        run: go mod download
+      - name: Test (race)
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...
 
-      - name: Run tests
-        run: go test -v ./...
+      - name: Test
+        if: runner.os != 'Linux'
+        run: go test -count=1 ./...
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          go build -o ghox-smoke${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/ghox
+          ./ghox-smoke --version
+          ./ghox-smoke --help > /dev/null
 
   build:
-    name: Build
+    name: Cross-compile
     runs-on: ubuntu-latest
     needs: [test]
-    strategy:
-      matrix:
-        goos: [linux, windows, darwin]
-        goarch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version-file: go.mod
 
-      - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: 0
+      - name: Vet for every target
         run: |
-          EXT=""
-          if [ "$GOOS" = "windows" ]; then
-            EXT=".exe"
-          fi
-          go build -ldflags="-s -w -X main.Version=dev" -o ghex-${{ matrix.goos }}-${{ matrix.goarch }}${EXT} ./cmd/ghex
+          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            echo "go vet $target"
+            GOOS=${target%/*} GOARCH=${target#*/} go vet ./...
+          done
 
-      - name: Upload artifact
+      - name: Build release archives
+        run: scripts/build-release.sh "0.0.0-ci"
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ghex-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: ghex-*
+          name: ghox-archives
+          path: dist/*

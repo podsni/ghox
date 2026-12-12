@@ -2,12 +2,16 @@ package git
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
-	"github.com/dwirx/ghex/internal/platform"
-	"github.com/dwirx/ghex/internal/shell"
+	"github.com/podsni/ghox/internal/platform"
+	"github.com/podsni/ghox/internal/shell"
 )
 
 // IsGitRepo checks if the given path is inside a git repository
@@ -105,10 +109,59 @@ func GetCurrentBranch(path string) (string, error) {
 	return shell.RunInDir(path, "git", "branch", "--show-current")
 }
 
-// EnsureCredentialStore sets up git credential store
-func EnsureCredentialStore() error {
-	_, err := shell.Run("git", "config", "credential.helper", "store")
+// EnsureCredentialStore sets up the git credential store for the repository at path
+func EnsureCredentialStore(path string) error {
+	if path == "" {
+		path = "."
+	}
+	_, err := shell.RunInDir(path, "git", "config", "credential.helper", CredentialHelperValue(platform.GetGitCredentialsPath()))
 	return err
+}
+
+// CredentialHelperValue returns the credential.helper value that makes git read
+// the same credentials file ghox writes. Git looks up ~/.git-credentials via
+// $HOME, which on Windows (Git Bash, MSYS, CI) can differ from %USERPROFILE%,
+// so the file is passed explicitly. Git runs helpers through a POSIX shell, so
+// backslashes are turned into forward slashes (Git for Windows accepts
+// C:/Users/...) and the path is double-quoted for spaces.
+func CredentialHelperValue(credPath string) string {
+	p := filepath.ToSlash(credPath)
+	r := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "\\$", "`", "\\`")
+	return "store --file \"" + r.Replace(p) + "\""
+}
+
+// credentialHost returns the host of a git-credentials line, or "" if it can't be parsed
+func credentialHost(line string) string {
+	u, err := url.Parse(line)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+// UpdateCredentialLines returns the contents of a .git-credentials file with
+// the credential for host replaced (or added). Credentials for other hosts
+// are preserved untouched.
+func UpdateCredentialLines(existing, username, token, host string) string {
+	var kept []string
+	for _, line := range strings.Split(existing, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.EqualFold(credentialHost(line), host) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+
+	cred := url.URL{
+		Scheme: "https",
+		User:   url.UserPassword(username, token),
+		Host:   host,
+	}
+	kept = append(kept, cred.String())
+	return strings.Join(kept, "\n") + "\n"
 }
 
 // WriteCredentials writes credentials to ~/.git-credentials
@@ -124,49 +177,107 @@ func WriteCredentials(username, token, host string) error {
 	data, err := os.ReadFile(credPath)
 	if err == nil {
 		existing = string(data)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read %s: %w", credPath, err)
 	}
 
-	// Filter out existing credentials for this host
-	lines := strings.Split(existing, "\n")
-	var filtered []string
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if !strings.Contains(line, "@"+host) {
-			filtered = append(filtered, line)
-		}
+	content := UpdateCredentialLines(existing, username, token, host)
+
+	// Write atomically so a crash can't leave a truncated credentials file
+	tmp, err := os.CreateTemp(filepath.Dir(credPath), ".git-credentials-*.tmp")
+	if err != nil {
+		return err
 	}
-
-	// Add new credential
-	encodedUser := url.QueryEscape(username)
-	encodedToken := url.QueryEscape(token)
-	newCred := fmt.Sprintf("https://%s:%s@%s", encodedUser, encodedToken, host)
-	filtered = append(filtered, newCred)
-
-	// Write back
-	content := strings.Join(filtered, "\n") + "\n"
-	return os.WriteFile(credPath, []byte(content), 0600)
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(content); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0600); err != nil && !platform.IsWindows() {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, credPath); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
-// TestTokenAuth tests token authentication against GitHub API
-func TestTokenAuth(username, token string) (bool, string, error) {
-	// Use curl to test authentication
-	output, err := shell.Exec("curl",
-		"-s",
-		"-o", "/dev/null",
-		"-w", "%{http_code}",
-		"-u", fmt.Sprintf("%s:%s", username, token),
-		"https://api.github.com/user",
-	)
+// tokenAPIClient is the HTTP client used for token checks
+var tokenAPIClient = &http.Client{Timeout: 15 * time.Second}
 
-	code := strings.TrimSpace(output)
-	if code == "200" {
-		return true, "HTTP 200 OK", nil
+// TokenAPIBase returns the API base URL used to validate a token for a platform.
+// apiURL (if set) overrides everything; domain selects a self-hosted instance.
+func TokenAPIBase(platformType, domain, apiURL string) string {
+	if apiURL != "" {
+		return strings.TrimRight(apiURL, "/")
+	}
+	switch strings.ToLower(platformType) {
+	case "gitlab":
+		if domain == "" {
+			domain = "gitlab.com"
+		}
+		return "https://" + domain + "/api/v4"
+	case "bitbucket":
+		return "https://api.bitbucket.org/2.0"
+	case "codeberg":
+		if domain == "" {
+			domain = "codeberg.org"
+		}
+		return "https://" + domain + "/api/v1"
+	case "gitea", "other":
+		if domain == "" {
+			domain = "gitea.com"
+		}
+		return "https://" + domain + "/api/v1"
+	default: // github
+		if domain == "" || domain == "github.com" {
+			return "https://api.github.com"
+		}
+		return "https://" + domain + "/api/v3"
+	}
+}
+
+// TestTokenAuth tests token authentication against the GitHub API
+func TestTokenAuth(username, token string) (bool, string, error) {
+	return TestTokenAuthForPlatform("github", "", "", username, token)
+}
+
+// TestTokenAuthForPlatform tests token authentication against a platform API
+func TestTokenAuthForPlatform(platformType, domain, apiURL, username, token string) (bool, string, error) {
+	return testTokenAuth(tokenAPIClient, TokenAPIBase(platformType, domain, apiURL)+"/user", platformType, username, token)
+}
+
+func testTokenAuth(client *http.Client, endpoint, platformType, username, token string) (bool, string, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, "invalid API URL", err
+	}
+	req.Header.Set("User-Agent", "ghox")
+	if strings.EqualFold(platformType, "gitlab") {
+		req.Header.Set("PRIVATE-TOKEN", token)
+	} else {
+		req.SetBasicAuth(username, token)
 	}
 
-	return false, fmt.Sprintf("HTTP %s", code), err
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "network error", err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+
+	if resp.StatusCode == http.StatusOK {
+		return true, "HTTP 200 OK", nil
+	}
+	return false, fmt.Sprintf("HTTP %d", resp.StatusCode), nil
 }
 
 // GetConfigList returns all git configuration

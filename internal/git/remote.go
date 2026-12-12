@@ -16,55 +16,92 @@ type URLInfo struct {
 	Platform string // github, gitlab, bitbucket, gitea, other
 }
 
-// ParseRepoFromURL extracts owner/repo from a git URL
-func ParseRepoFromURL(rawURL string) (owner, repo string, err error) {
+var (
+	// scp-like syntax: user@host:owner/repo.git
+	scpLikeURL = regexp.MustCompile(`^[^@/\s:]+@([^:/\s]+):(.+)$`)
+	// ssh://[user@]host[:port]/owner/repo.git
+	sshSchemeURL = regexp.MustCompile(`^ssh://(?:[^@/]+@)?([^/]+)/(.+)$`)
+	// http(s)://[user[:pass]@]host[:port]/owner/repo.git
+	httpSchemeURL = regexp.MustCompile(`^https?://(?:[^@/]+@)?([^/]+)/(.+)$`)
+)
+
+// splitRepoURL splits a git remote URL into its host and repository path
+// (for example "group/sub/repo"), without the ".git" suffix.
+func splitRepoURL(rawURL string) (host, repoPath string, err error) {
+	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return "", "", fmt.Errorf("empty URL")
 	}
 
-	rawURL = strings.TrimSpace(rawURL)
+	isHTTP := false
+	var matches []string
+	for i, re := range []*regexp.Regexp{scpLikeURL, sshSchemeURL, httpSchemeURL} {
+		if m := re.FindStringSubmatch(rawURL); m != nil {
+			matches = m
+			isHTTP = i == 2
+			break
+		}
+	}
+	if matches == nil {
+		return "", "", fmt.Errorf("unable to parse URL: %s", rawURL)
+	}
 
-	// SSH format: git@host:owner/repo.git
-	sshPattern := regexp.MustCompile(`^git@([^:]+):(.+?)(?:\.git)?$`)
-	if matches := sshPattern.FindStringSubmatch(rawURL); len(matches) == 3 {
-		parts := strings.Split(matches[2], "/")
-		if len(parts) >= 2 {
-			return parts[0], strings.TrimSuffix(parts[len(parts)-1], ".git"), nil
+	host = matches[1]
+	repoPath = matches[2]
+	if isHTTP {
+		// Drop query string and fragment
+		if idx := strings.IndexAny(repoPath, "?#"); idx >= 0 {
+			repoPath = repoPath[:idx]
+		}
+	}
+	repoPath = strings.Trim(repoPath, "/")
+	repoPath = strings.TrimSuffix(repoPath, ".git")
+	repoPath = strings.Trim(repoPath, "/")
+
+	segments := strings.Split(repoPath, "/")
+	if len(segments) < 2 {
+		return "", "", fmt.Errorf("unable to parse URL: %s", rawURL)
+	}
+	for _, seg := range segments {
+		if seg == "" {
+			return "", "", fmt.Errorf("unable to parse URL: %s", rawURL)
 		}
 	}
 
-	// SSH format: ssh://git@host/owner/repo.git
-	sshURLPattern := regexp.MustCompile(`^ssh://git@([^/]+)/(.+?)(?:\.git)?$`)
-	if matches := sshURLPattern.FindStringSubmatch(rawURL); len(matches) == 3 {
-		parts := strings.Split(matches[2], "/")
-		if len(parts) >= 2 {
-			return parts[0], strings.TrimSuffix(parts[len(parts)-1], ".git"), nil
-		}
-	}
+	return host, repoPath, nil
+}
 
-	// HTTPS format: https://host/owner/repo.git
-	httpsPattern := regexp.MustCompile(`^https?://([^/]+)/(.+?)(?:\.git)?$`)
-	if matches := httpsPattern.FindStringSubmatch(rawURL); len(matches) == 3 {
-		parts := strings.Split(matches[2], "/")
-		if len(parts) >= 2 {
-			return parts[0], strings.TrimSuffix(parts[len(parts)-1], ".git"), nil
-		}
+// ParseRepoFromURL extracts owner/repo from a git URL.
+// For nested paths (GitLab subgroups) owner is the first segment and repo
+// is the last one; use RepoPathFromURL to get the complete path.
+func ParseRepoFromURL(rawURL string) (owner, repo string, err error) {
+	_, repoPath, err := splitRepoURL(rawURL)
+	if err != nil {
+		return "", "", err
 	}
+	parts := strings.Split(repoPath, "/")
+	return parts[0], parts[len(parts)-1], nil
+}
 
-	return "", "", fmt.Errorf("unable to parse URL: %s", rawURL)
+// RepoPathFromURL returns the complete repository path of a git URL
+// (for example "group/subgroup/repo"), without the ".git" suffix.
+func RepoPathFromURL(rawURL string) (string, error) {
+	_, repoPath, err := splitRepoURL(rawURL)
+	return repoPath, err
 }
 
 // NormalizeURL normalizes a git URL and adds .git suffix if missing
 func NormalizeURL(rawURL string) (normalized string, isSSH bool, err error) {
-	if rawURL == "" {
+	if strings.TrimSpace(rawURL) == "" {
 		return "", false, fmt.Errorf("empty URL")
 	}
 
 	rawURL = strings.TrimSpace(rawURL)
 	rawURL = strings.TrimSuffix(rawURL, "#") // Remove trailing #
+	rawURL = strings.TrimRight(rawURL, "/")
 
-	// SSH format: git@host:path or ssh://git@host/path
-	if strings.HasPrefix(rawURL, "git@") || strings.HasPrefix(rawURL, "ssh://") {
+	// SSH format: user@host:path or ssh://user@host/path
+	if scpLikeURL.MatchString(rawURL) || strings.HasPrefix(rawURL, "ssh://") {
 		if !strings.HasSuffix(rawURL, ".git") {
 			rawURL += ".git"
 		}
@@ -107,31 +144,17 @@ func ParseURL(rawURL string) (*URLInfo, error) {
 	}, nil
 }
 
-// detectHost extracts the host from a URL
+// detectHost extracts the host (without port) from a URL
 func detectHost(rawURL string) string {
-	// SSH format: git@host:path
-	if strings.HasPrefix(rawURL, "git@") {
-		parts := strings.SplitN(rawURL[4:], ":", 2)
-		if len(parts) > 0 {
-			return parts[0]
-		}
+	host, _, err := splitRepoURL(rawURL)
+	if err != nil {
+		return ""
 	}
-
-	// SSH URL format: ssh://git@host/path
-	if strings.HasPrefix(rawURL, "ssh://git@") {
-		parts := strings.SplitN(rawURL[10:], "/", 2)
-		if len(parts) > 0 {
-			return parts[0]
-		}
+	// Strip a port, if any
+	if idx := strings.LastIndex(host, ":"); idx >= 0 && !strings.Contains(host[idx:], "]") {
+		host = host[:idx]
 	}
-
-	// HTTPS format
-	httpsPattern := regexp.MustCompile(`^https?://([^/]+)`)
-	if matches := httpsPattern.FindStringSubmatch(rawURL); len(matches) == 2 {
-		return matches[1]
-	}
-
-	return ""
+	return host
 }
 
 // detectPlatform detects the git platform from the host
@@ -254,20 +277,14 @@ func WithGitSuffix(repoPath string) string {
 	return repoPath + ".git"
 }
 
-// GetPlatformSSHHost returns the SSH host for a platform
+// GetPlatformSSHHost returns the SSH/HTTPS host for a platform
 func GetPlatformSSHHost(platform, domain string) string {
 	if domain != "" {
 		return domain
 	}
 
-	switch platform {
-	case "github":
-		return "github.com"
-	case "gitlab":
-		return "gitlab.com"
-	case "bitbucket":
-		return "bitbucket.org"
-	default:
-		return "github.com"
+	if host := GetPlatformURLConfig(platform).DefaultHost; host != "" {
+		return host
 	}
+	return "github.com"
 }

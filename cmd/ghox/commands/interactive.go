@@ -5,10 +5,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/account"
-	"github.com/dwirx/ghex/internal/config"
-	"github.com/dwirx/ghex/internal/git"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/account"
+	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/ui"
 )
 
 func runInteractive() {
@@ -16,7 +16,7 @@ func runInteractive() {
 
 	cfg, err := config.Load()
 	if err != nil {
-		ui.ShowError(fmt.Sprintf("Failed to load config: %v", err))
+		showFailure(fmt.Sprintf("Failed to load config: %v", err))
 		return
 	}
 
@@ -35,13 +35,13 @@ func runInteractive() {
 			{Title: "🧪 Test connection", Description: "Test SSH/Token authentication", Value: "test"},
 			{Title: "🏥 Health check", Description: "Check all account connections", Value: "health"},
 			{Title: "📜 Activity log", Description: "View recent activity", Value: "log"},
-			{Title: "🚪 Exit", Description: "Quit GHEX", Value: "exit"},
+			{Title: "🚪 Exit", Description: "Quit GHOX", Value: "exit"},
 		}
 
 		idx, err := ui.RunSelector("Main Menu (↑/k ↓/j navigate, enter/l select, q quit)", items)
 		if err != nil || idx < 0 {
 			ui.ShowSeparator()
-			ui.ShowSuccess("Thank you for using GHEX! 👋")
+			ui.ShowSuccess("Thank you for using GHOX! 👋")
 			return
 		}
 
@@ -72,7 +72,7 @@ func runInteractive() {
 			runActivityLog()
 		case "exit":
 			ui.ShowSeparator()
-			ui.ShowSuccess("Thank you for using GHEX! 👋")
+			ui.ShowSuccess("Thank you for using GHOX! 👋")
 			return
 		}
 
@@ -80,7 +80,10 @@ func runInteractive() {
 		ui.Prompt("Press Enter to continue...")
 
 		// Reload config in case it changed
-		cfg, _ = config.Load()
+		exitStatus = 0 // errors inside the menu don't make the whole session fail
+		if reloaded, err := config.Load(); err == nil {
+			cfg = reloaded
+		}
 	}
 }
 
@@ -88,7 +91,7 @@ func showRepositoryContext(cfg *config.AppConfig) {
 	cwd, _ := os.Getwd()
 
 	if !git.IsGitRepo(cwd) {
-		ui.ShowBox(ui.Muted("Run ghex inside a Git repository to see active account details."), ui.BoxOptions{
+		ui.ShowBox(ui.Muted("Run ghox inside a Git repository to see active account details."), ui.BoxOptions{
 			Title: "Repository Context",
 			Type:  "info",
 		})

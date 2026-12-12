@@ -1,20 +1,26 @@
-# GHEX Installer Script for Windows
-# Usage: iwr -useb https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.ps1 | iex
+# GHOX Installer Script for Windows
+# Usage: iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
+# Invoke-WebRequest is very slow with the progress bar on Windows PowerShell 5.1
+$ProgressPreference = "SilentlyContinue"
+# Windows PowerShell 5.1 may default to TLS 1.0, which GitHub rejects
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch { }
 
-$Repo = "dwirx/ghex"
-$BinaryName = "ghex.exe"
-$InstallDir = "$env:LOCALAPPDATA\ghex"
+$Repo = "podsni/ghox"
+$BinaryName = "ghox.exe"
+$InstallDir = if ($env:GHOX_INSTALL_DIR) { $env:GHOX_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "ghox" }
 
 function Write-Banner {
     Write-Host @"
-  ██████╗ ██╗  ██╗███████╗██╗  ██╗
- ██╔════╝ ██║  ██║██╔════╝╚██╗██╔╝
- ██║  ███╗███████║█████╗   ╚███╔╝ 
- ██║   ██║██╔══██║██╔══╝   ██╔██╗ 
- ╚██████╔╝██║  ██║███████╗██╔╝ ██╗
-  ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
+ ██████╗ ██╗  ██╗ ██████╗ ██╗  ██╗
+██╔════╝ ██║  ██║██╔═══██╗╚██╗██╔╝
+██║  ███╗███████║██║   ██║ ╚███╔╝ 
+██║   ██║██╔══██║██║   ██║ ██╔██╗ 
+╚██████╔╝██║  ██║╚██████╔╝██╔╝ ██╗
+ ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝
 "@ -ForegroundColor Cyan
     Write-Host "GitHub Account Switcher & Universal Downloader" -ForegroundColor White
     Write-Host ""
@@ -42,11 +48,15 @@ function Write-ErrorMsg {
     param([string]$Message)
     Write-Host "[ERROR] " -ForegroundColor Red -NoNewline
     Write-Host $Message
-    exit 1
+    # throw instead of exit: this script usually runs via "iex", where exit
+    # would close the user's PowerShell window
+    throw $Message
 }
 
 function Get-Architecture {
-    $arch = [System.Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")
+    # A 32-bit/emulated PowerShell reports the native architecture here
+    $arch = $env:PROCESSOR_ARCHITEW6432
+    if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
     switch ($arch) {
         "AMD64" { return "amd64" }
         "ARM64" { return "arm64" }
@@ -64,35 +74,61 @@ function Get-LatestVersion {
     }
 }
 
-function Install-Ghex {
+function Install-Ghox {
     param(
         [string]$Version,
         [string]$Arch
     )
     
-    $filename = "ghex-windows-$Arch.zip"
+    $filename = "ghox-windows-$Arch.zip"
     $url = "https://github.com/$Repo/releases/download/$Version/$filename"
     
     Write-Info "Downloading $filename..."
     
-    $tempDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "ghex-install-$(Get-Random)")
+    $tempDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "ghox-install-$(Get-Random)")
     $zipPath = Join-Path $tempDir $filename
     
     try {
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
-        
+
+        # Verify the archive against the release checksums
+        $checksumsPath = Join-Path $tempDir "checksums.txt"
+        $checksumsUrl = "https://github.com/$Repo/releases/download/$Version/checksums.txt"
+        $haveChecksums = $true
+        try {
+            Invoke-WebRequest -Uri $checksumsUrl -OutFile $checksumsPath -UseBasicParsing
+        }
+        catch {
+            $haveChecksums = $false
+            Write-Warn "No checksums.txt published for $Version; skipping verification"
+        }
+        if ($haveChecksums) {
+            $expected = $null
+            foreach ($line in Get-Content $checksumsPath) {
+                $parts = $line.Trim() -split '\s+'
+                if ($parts.Count -ge 2 -and $parts[1].TrimStart('*') -eq $filename) {
+                    $expected = $parts[0].ToLower()
+                    break
+                }
+            }
+            if (-not $expected) {
+                Write-ErrorMsg "checksums.txt has no entry for $filename"
+            }
+            $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $expected) {
+                Write-ErrorMsg "Checksum mismatch for $filename (expected $expected, got $actual)"
+            }
+            Write-Success "Checksum verified"
+        }
+
         Write-Info "Extracting..."
         Expand-Archive -Path $zipPath -DestinationPath $tempDir -Force
         
-        # Binary name from goreleaser is just "ghex.exe"
-        $binary = Join-Path $tempDir "ghex.exe"
-        
-        # Debug: show extracted files
-        Write-Info "Extracted files:"
-        Get-ChildItem $tempDir | ForEach-Object { Write-Host "  $_" }
+        # Binary name from goreleaser is just "ghox.exe"
+        $binary = Join-Path $tempDir "ghox.exe"
         
         if (-not (Test-Path $binary)) {
-            Write-ErrorMsg "Binary 'ghex.exe' not found after extraction"
+            Write-ErrorMsg "Binary 'ghox.exe' not found after extraction"
         }
         
         Write-Info "Installing to $InstallDir..."
@@ -102,13 +138,22 @@ function Install-Ghex {
         }
         
         $destPath = Join-Path $InstallDir $BinaryName
-        Copy-Item -Path $binary -Destination $destPath -Force
-        
-        # Add to PATH if not already there
+        try {
+            Copy-Item -Path $binary -Destination $destPath -Force
+        }
+        catch {
+            Write-ErrorMsg "Could not write $destPath. Close any running ghox and try again. ($_)"
+        }
+
+        # Add to the user PATH if not already there (exact entry match)
         $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
-        if ($currentPath -notlike "*$InstallDir*") {
-            Write-Info "Adding to PATH..."
-            [Environment]::SetEnvironmentVariable("Path", "$currentPath;$InstallDir", "User")
+        $entries = @()
+        if ($currentPath) { $entries = $currentPath -split ';' | Where-Object { $_ -ne '' } }
+        $already = $entries | Where-Object { $_.TrimEnd('\') -ieq $InstallDir.TrimEnd('\') }
+        if (-not $already) {
+            Write-Info "Adding $InstallDir to your user PATH..."
+            $newPath = (@($entries) + $InstallDir) -join ';'
+            [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
             $env:Path = "$env:Path;$InstallDir"
         }
     }
@@ -118,17 +163,17 @@ function Install-Ghex {
 }
 
 function Test-Installation {
-    $ghexPath = Join-Path $InstallDir $BinaryName
-    if (Test-Path $ghexPath) {
-        Write-Success "GHEX installed successfully!"
+    $ghoxPath = Join-Path $InstallDir $BinaryName
+    if (Test-Path $ghoxPath) {
+        Write-Success "GHOX installed successfully!"
         Write-Host ""
-        Write-Host "  Location: $ghexPath" -ForegroundColor White
+        Write-Host "  Location: $ghoxPath" -ForegroundColor White
         Write-Host ""
-        Write-Host "Please restart your terminal to use 'ghex' command." -ForegroundColor Yellow
+        Write-Host "Please restart your terminal to use 'ghox' command." -ForegroundColor Yellow
         Write-Host "Or run: " -NoNewline
-        Write-Host "$ghexPath --help" -ForegroundColor Cyan
+        Write-Host "$ghoxPath --help" -ForegroundColor Cyan
         Write-Host ""
-        Write-Host "To update GHEX later, run: ghex update" -ForegroundColor Green
+        Write-Host "To update GHOX later, run: ghox update" -ForegroundColor Green
     }
     else {
         Write-Warn "Installation completed but binary not found at expected location"
@@ -150,10 +195,11 @@ function Main {
     if (-not $Version) {
         Write-ErrorMsg "Could not determine latest version"
     }
+    if (-not $Version.StartsWith("v")) { $Version = "v$Version" }
     
-    Write-Info "Installing GHEX $Version..."
+    Write-Info "Installing GHOX $Version..."
     
-    Install-Ghex -Version $Version -Arch $arch
+    Install-Ghox -Version $Version -Arch $arch
     Test-Installation
 }
 

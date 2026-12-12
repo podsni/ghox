@@ -13,7 +13,7 @@ func TestCalculateChecksumFromBytes(t *testing.T) {
 	}{
 		{[]byte("hello"), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},
 		{[]byte(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
-		{[]byte("ghex"), "a8e7e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8"}, // placeholder
+		{[]byte("ghox"), "a8e7e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8"}, // placeholder
 	}
 
 	// Only test the first two which have known checksums
@@ -82,11 +82,11 @@ def456  file2.txt
 func TestFindChecksum(t *testing.T) {
 	entries := []ChecksumEntry{
 		{Checksum: "abc123", Filename: "file1.txt"},
-		{Checksum: "def456", Filename: "ghex-linux-amd64.tar.gz"},
+		{Checksum: "def456", Filename: "ghox-linux-amd64.tar.gz"},
 	}
 
 	// Test found
-	checksum, found := FindChecksum(entries, "ghex-linux-amd64.tar.gz")
+	checksum, found := FindChecksum(entries, "ghox-linux-amd64.tar.gz")
 	if !found {
 		t.Error("Expected to find checksum")
 	}

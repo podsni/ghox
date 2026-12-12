@@ -27,10 +27,10 @@ build/
 dist/
 
 # Local binary executables
-/ghex
-/ghex.exe
-/ghex_new
-/ghex_test*
+/ghox
+/ghox.exe
+/ghox_new
+/ghox_test*
 /ghe
 /ghe.exe
 

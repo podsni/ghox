@@ -46,7 +46,7 @@ func createPermissionError(binaryPath string) *PermissionError {
 				"Cannot write to %s\n\n"+
 					"Please try one of the following:\n"+
 					"1. Run the command prompt as Administrator\n"+
-					"2. Move ghex to a user-writable location\n"+
+					"2. Move ghox to a user-writable location\n"+
 					"3. Manually download the update from GitHub releases",
 				dir,
 			),
@@ -63,8 +63,8 @@ func createPermissionError(binaryPath string) *PermissionError {
 			Instruction: fmt.Sprintf(
 				"Cannot write to %s (requires elevated permissions)\n\n"+
 					"Please try one of the following:\n"+
-					"1. Run with sudo: sudo ghex update\n"+
-					"2. Move ghex to a user-writable location (e.g., ~/.local/bin)\n"+
+					"1. Run with sudo: sudo ghox update\n"+
+					"2. Move ghox to a user-writable location (e.g., ~/.local/bin)\n"+
 					"3. Manually download the update from GitHub releases",
 				dir,
 			),
@@ -94,7 +94,7 @@ func isSystemPath(path string) bool {
 	}
 
 	for _, sp := range systemPaths {
-		if strings.HasPrefix(path, sp) {
+		if path == sp || strings.HasPrefix(path, sp+"/") {
 			return true
 		}
 	}
@@ -116,7 +116,7 @@ func IsRunningAsRoot() bool {
 // GetSuggestedInstallPath returns a suggested path for user installation
 func GetSuggestedInstallPath() string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "ghex")
+		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "ghox")
 	}
 
 	homeDir, _ := os.UserHomeDir()

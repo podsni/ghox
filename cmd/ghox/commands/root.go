@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -16,13 +16,17 @@ var Version = "0.0.3"
 // NewRootCmd creates the root command
 func NewRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:   "ghex",
+		Use:   "ghox",
 		Short: "Beautiful GitHub Account Switcher & Universal Downloader",
-		Long:  "GHEX - Interactive CLI tool for managing multiple GitHub accounts per repository with universal download capabilities",
+		Long:  "GHOX - Interactive CLI tool for managing multiple GitHub accounts per repository with universal download capabilities",
 		Run: func(cmd *cobra.Command, args []string) {
 			runInteractive()
 		},
 	}
+
+	rootCmd.SilenceErrors = true // Execute reports errors itself
+	rootCmd.Version = Version
+	rootCmd.SetVersionTemplate("ghox v{{.Version}}\n")
 
 	// Add all subcommands
 	rootCmd.AddCommand(NewVersionCmd())
@@ -63,8 +67,8 @@ func Execute() {
 	go func() {
 		<-c
 		fmt.Println()
-		ui.ShowSuccess("Thank you for using GHEX! 👋")
-		os.Exit(0)
+		ui.ShowSuccess("Thank you for using GHOX! 👋")
+		os.Exit(130) // conventional exit status for SIGINT
 	}()
 
 	rootCmd := NewRootCmd()
@@ -78,12 +82,13 @@ func Execute() {
 				targetDir = os.Args[2]
 			}
 			runClone(arg, targetDir)
-			return
+			os.Exit(exitStatus)
 		}
 	}
 
 	if err := rootCmd.Execute(); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 		os.Exit(1)
 	}
+	os.Exit(exitStatus)
 }

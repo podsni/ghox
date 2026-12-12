@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
-	"github.com/dwirx/ghex/internal/platform"
-	"github.com/dwirx/ghex/internal/ui"
+	"github.com/podsni/ghox/internal/platform"
+	"github.com/podsni/ghox/internal/ui"
 )
 
 // GitOptions configures git download behavior
@@ -52,8 +54,11 @@ func GitFile(url string, opts GitOptions) error {
 	}
 
 	if parsed.IsDirectory {
-		ui.ShowWarning("This appears to be a directory. Use GitDirectory instead.")
-		return nil
+		return fmt.Errorf("this URL points to a directory, use 'dlx dir' instead")
+	}
+
+	if parsed.Branch == "" {
+		parsed.Branch = "main"
 	}
 
 	rawURL := toRawURL(parsed)
@@ -96,7 +101,11 @@ func GitDirectory(url string, opts GitOptions) error {
 
 	ui.ShowSection("Downloading Directory")
 	ui.ShowKeyValue("Repository", fmt.Sprintf("%s/%s", parsed.Owner, parsed.Repo))
-	ui.ShowKeyValue("Branch", parsed.Branch)
+	if parsed.Branch != "" {
+		ui.ShowKeyValue("Branch", parsed.Branch)
+	} else {
+		ui.ShowKeyValue("Branch", "(default)")
+	}
 	ui.ShowKeyValue("Path", parsed.FilePath)
 	fmt.Println()
 
@@ -169,10 +178,10 @@ func GitRelease(url string, opts ReleaseOptions) error {
 	// Fetch release info
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", parsed.Owner, parsed.Repo)
 	if opts.Version != "" {
-		apiURL = fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", parsed.Owner, parsed.Repo, opts.Version)
+		apiURL = fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", parsed.Owner, parsed.Repo, neturl.PathEscape(opts.Version))
 	}
 
-	resp, err := http.Get(apiURL)
+	resp, err := apiGet(apiURL)
 	if err != nil {
 		return fmt.Errorf("failed to fetch release: %w", err)
 	}
@@ -198,7 +207,9 @@ func GitRelease(url string, opts ReleaseOptions) error {
 	}
 
 	ui.ShowKeyValue("Version", release.TagName)
-	ui.ShowKeyValue("Published", release.PublishedAt[:10])
+	if len(release.PublishedAt) >= 10 {
+		ui.ShowKeyValue("Published", release.PublishedAt[:10])
+	}
 	fmt.Println()
 
 	if len(release.Assets) == 0 {
@@ -263,9 +274,10 @@ func GitRelease(url string, opts ReleaseOptions) error {
 	}
 
 	// Download selected assets
+	failed := 0
 	for _, asset := range toDownload {
 		downloadOpts := Options{
-			Output:          asset.Name,
+			Output:          sanitizeFilename(asset.Name),
 			OutputDir:       opts.OutputDir,
 			ShowProgress:    true,
 			FollowRedirects: true,
@@ -273,23 +285,36 @@ func GitRelease(url string, opts ReleaseOptions) error {
 
 		if err := FromURL(asset.BrowserDownloadURL, downloadOpts); err != nil {
 			ui.ShowError(fmt.Sprintf("Failed to download %s: %v", asset.Name, err))
+			failed++
 		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d asset downloads failed", failed, len(toDownload))
 	}
 
 	return nil
 }
 
+var (
+	githubBlobPattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)`)
+	githubTreePattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/tree/([^/]+)(?:/(.*))?`)
+	githubRepoPattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)`)
+	gitlabBlobPattern = regexp.MustCompile(`gitlab\.com/([^/]+)/([^/]+)/-/blob/([^/]+)/(.+)`)
+	gitlabTreePattern = regexp.MustCompile(`gitlab\.com/([^/]+)/([^/]+)/-/tree/([^/]+)(?:/(.*))?`)
+)
+
 // parseGitURL parses a git repository URL
-func parseGitURL(url string) (*ParsedGitURL, error) {
-	parsed := &ParsedGitURL{
-		Branch: "main",
+func parseGitURL(rawURL string) (*ParsedGitURL, error) {
+	parsed := &ParsedGitURL{}
+
+	// Ignore query string and fragment (for example "#L10" on blob URLs)
+	url := rawURL
+	if idx := strings.IndexAny(url, "?#"); idx >= 0 {
+		url = url[:idx]
 	}
+	url = strings.TrimRight(url, "/")
 
 	// GitHub patterns
-	githubBlobPattern := regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)`)
-	githubTreePattern := regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/tree/([^/]+)/(.+)`)
-	githubRepoPattern := regexp.MustCompile(`github\.com/([^/]+)/([^/]+)`)
-
 	if matches := githubBlobPattern.FindStringSubmatch(url); matches != nil {
 		parsed.Platform = "github"
 		parsed.Owner = matches[1]
@@ -305,7 +330,7 @@ func parseGitURL(url string) (*ParsedGitURL, error) {
 		parsed.Owner = matches[1]
 		parsed.Repo = matches[2]
 		parsed.Branch = matches[3]
-		parsed.FilePath = matches[4]
+		parsed.FilePath = strings.Trim(matches[4], "/")
 		parsed.IsDirectory = true
 		return parsed, nil
 	}
@@ -314,14 +339,11 @@ func parseGitURL(url string) (*ParsedGitURL, error) {
 		parsed.Platform = "github"
 		parsed.Owner = matches[1]
 		parsed.Repo = strings.TrimSuffix(matches[2], ".git")
-		parsed.IsDirectory = true
+		parsed.IsDirectory = true // Branch stays empty: the repository's default branch
 		return parsed, nil
 	}
 
 	// GitLab patterns
-	gitlabBlobPattern := regexp.MustCompile(`gitlab\.com/([^/]+)/([^/]+)/-/blob/([^/]+)/(.+)`)
-	gitlabTreePattern := regexp.MustCompile(`gitlab\.com/([^/]+)/([^/]+)/-/tree/([^/]+)/(.+)`)
-
 	if matches := gitlabBlobPattern.FindStringSubmatch(url); matches != nil {
 		parsed.Platform = "gitlab"
 		parsed.Owner = matches[1]
@@ -337,12 +359,12 @@ func parseGitURL(url string) (*ParsedGitURL, error) {
 		parsed.Owner = matches[1]
 		parsed.Repo = matches[2]
 		parsed.Branch = matches[3]
-		parsed.FilePath = matches[4]
+		parsed.FilePath = strings.Trim(matches[4], "/")
 		parsed.IsDirectory = true
 		return parsed, nil
 	}
 
-	return nil, fmt.Errorf("unsupported URL format: %s", url)
+	return nil, fmt.Errorf("unsupported URL format: %s", rawURL)
 }
 
 // toRawURL converts a parsed URL to raw download URL
@@ -364,6 +386,33 @@ type fileInfo struct {
 	URL  string
 }
 
+// apiClient is used for GitHub API calls (the default client has no timeout)
+var apiClient = &http.Client{Timeout: 30 * time.Second}
+
+func apiGet(apiURL string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "ghox")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	return apiClient.Do(req)
+}
+
+// contentsAPIURL builds the GitHub "contents" API URL for a path inside a repository
+func contentsAPIURL(parsed *ParsedGitURL, path string) string {
+	segments := strings.Split(path, "/")
+	for i, seg := range segments {
+		segments[i] = neturl.PathEscape(seg)
+	}
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s",
+		neturl.PathEscape(parsed.Owner), neturl.PathEscape(parsed.Repo), strings.Join(segments, "/"))
+	if parsed.Branch != "" {
+		apiURL += "?ref=" + neturl.QueryEscape(parsed.Branch)
+	}
+	return apiURL
+}
+
 // fetchDirectoryContents fetches all files in a directory
 func fetchDirectoryContents(parsed *ParsedGitURL, maxDepth int) ([]fileInfo, error) {
 	var files []fileInfo
@@ -374,10 +423,7 @@ func fetchDirectoryContents(parsed *ParsedGitURL, maxDepth int) ([]fileInfo, err
 			return nil
 		}
 
-		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s",
-			parsed.Owner, parsed.Repo, path, parsed.Branch)
-
-		resp, err := http.Get(apiURL)
+		resp, err := apiGet(contentsAPIURL(parsed, path))
 		if err != nil {
 			return err
 		}
@@ -400,7 +446,7 @@ func fetchDirectoryContents(parsed *ParsedGitURL, maxDepth int) ([]fileInfo, err
 		}
 
 		if err := json.Unmarshal(body, &contents); err != nil {
-			return err
+			return fmt.Errorf("%q is not a directory: %w", path, err)
 		}
 
 		for _, item := range contents {
@@ -411,7 +457,7 @@ func fetchDirectoryContents(parsed *ParsedGitURL, maxDepth int) ([]fileInfo, err
 				})
 			} else if item.Type == "dir" {
 				if err := fetchRecursive(item.Path, depth+1); err != nil {
-					// Continue on error
+					ui.ShowWarning(fmt.Sprintf("Skipping %s: %v", item.Path, err))
 				}
 			}
 		}

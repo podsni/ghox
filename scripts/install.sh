@@ -1,12 +1,12 @@
 #!/bin/bash
-# GHEX Installer Script
-# Usage: curl -sSL https://raw.githubusercontent.com/dwirx/ghex/main/scripts/install.sh | bash
+# GHOX Installer Script
+# Usage: curl -sSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh | bash
 
 set -e
 
-REPO="dwirx/ghex"
-BINARY_NAME="ghex"
-INSTALL_DIR="/usr/local/bin"
+REPO="podsni/ghox"
+BINARY_NAME="ghox"
+INSTALL_DIR="${GHOX_INSTALL_DIR:-/usr/local/bin}"
 
 # Colors
 RED='\033[0;31m'
@@ -17,12 +17,12 @@ NC='\033[0m' # No Color
 
 print_banner() {
     echo -e "${BLUE}"
-    echo "  ██████╗ ██╗  ██╗███████╗██╗  ██╗"
-    echo " ██╔════╝ ██║  ██║██╔════╝╚██╗██╔╝"
-    echo " ██║  ███╗███████║█████╗   ╚███╔╝ "
-    echo " ██║   ██║██╔══██║██╔══╝   ██╔██╗ "
-    echo " ╚██████╔╝██║  ██║███████╗██╔╝ ██╗"
-    echo "  ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"
+    echo " ██████╗ ██╗  ██╗ ██████╗ ██╗  ██╗"
+    echo "██╔════╝ ██║  ██║██╔═══██╗╚██╗██╔╝"
+    echo "██║  ███╗███████║██║   ██║ ╚███╔╝ "
+    echo "██║   ██║██╔══██║██║   ██║ ██╔██╗ "
+    echo "╚██████╔╝██║  ██║╚██████╔╝██╔╝ ██╗"
+    echo " ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝"
     echo -e "${NC}"
     echo "GitHub Account Switcher & Universal Downloader"
     echo ""
@@ -82,7 +82,7 @@ download_and_install() {
         ext="zip"
     fi
     
-    local filename="ghex-${os}-${arch}.${ext}"
+    local filename="ghox-${os}-${arch}.${ext}"
     local url="https://github.com/${REPO}/releases/download/${version}/${filename}"
     
     info "Downloading ${filename}..."
@@ -90,10 +90,32 @@ download_and_install() {
     local tmp_dir=$(mktemp -d)
     cd "$tmp_dir"
     
-    if ! curl -sSLO "$url"; then
+    if ! curl -fsSLO "$url"; then
         error "Failed to download from $url"
     fi
     
+    # Verify the download when the release publishes checksums
+    if curl -sSLf -o checksums.txt "https://github.com/${REPO}/releases/download/${version}/checksums.txt"; then
+        local expected actual
+        expected=$(awk -v f="$filename" '$2 == f || $2 == "*" f {print $1}' checksums.txt | head -n1)
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual=$(sha256sum "$filename" | awk '{print $1}')
+        elif command -v shasum >/dev/null 2>&1; then
+            actual=$(shasum -a 256 "$filename" | awk '{print $1}')
+        fi
+        if [ -z "$expected" ]; then
+            error "checksums.txt has no entry for ${filename}"
+        elif [ -z "$actual" ]; then
+            warn "sha256sum/shasum not found; could not verify ${filename}"
+        elif [ "$expected" != "$actual" ]; then
+            error "Checksum mismatch for ${filename} (expected ${expected}, got ${actual})"
+        else
+            success "Checksum verified"
+        fi
+    else
+        warn "No checksums.txt published for ${version}; skipping verification"
+    fi
+
     info "Extracting..."
     if [ "$ext" = "tar.gz" ]; then
         tar -xzf "$filename"
@@ -101,15 +123,11 @@ download_and_install() {
         unzip -q "$filename"
     fi
     
-    # Binary name from goreleaser is just "ghex" (or "ghex.exe" on windows)
-    local binary="ghex"
+    # Binary name from goreleaser is just "ghox" (or "ghox.exe" on windows)
+    local binary="ghox"
     if [ "$os" = "windows" ]; then
-        binary="ghex.exe"
+        binary="ghox.exe"
     fi
-    
-    # Debug: show extracted files
-    info "Extracted files:"
-    ls -la
     
     if [ ! -f "$binary" ]; then
         error "Binary '$binary' not found after extraction. Files in archive: $(ls -1)"
@@ -117,12 +135,22 @@ download_and_install() {
     
     info "Installing to ${INSTALL_DIR}..."
     
-    if [ -w "$INSTALL_DIR" ]; then
-        mv "$binary" "${INSTALL_DIR}/${BINARY_NAME}"
-        chmod +x "${INSTALL_DIR}/${BINARY_NAME}"
+    if [ "$os" = "windows" ]; then
+        BINARY_NAME="ghox.exe"
+    fi
+
+    chmod +x "$binary"
+    if [ -d "$INSTALL_DIR" ] && [ -w "$INSTALL_DIR" ]; then
+        mv -f "$binary" "${INSTALL_DIR}/${BINARY_NAME}"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo mkdir -p "$INSTALL_DIR"
+        sudo mv -f "$binary" "${INSTALL_DIR}/${BINARY_NAME}"
     else
-        sudo mv "$binary" "${INSTALL_DIR}/${BINARY_NAME}"
-        sudo chmod +x "${INSTALL_DIR}/${BINARY_NAME}"
+        # No root access: fall back to a per-user directory
+        INSTALL_DIR="$HOME/.local/bin"
+        warn "No write access and no sudo; installing to ${INSTALL_DIR}"
+        mkdir -p "$INSTALL_DIR"
+        mv -f "$binary" "${INSTALL_DIR}/${BINARY_NAME}"
     fi
     
     cd - > /dev/null
@@ -130,18 +158,22 @@ download_and_install() {
 }
 
 verify_installation() {
-    if command -v ghex &> /dev/null; then
-        local installed_version=$(ghex version 2>/dev/null || echo "unknown")
-        success "GHEX installed successfully!"
+    if command -v ghox &> /dev/null; then
+        local installed_version=$(ghox --version 2>/dev/null || echo "unknown")
+        success "GHOX installed successfully!"
         echo ""
         echo "  Version: ${installed_version}"
-        echo "  Location: $(which ghex)"
+        echo "  Location: $(which ghox)"
         echo ""
-        echo "Run 'ghex --help' to get started."
+        echo "Run 'ghox --help' to get started."
         echo ""
-        echo "To update GHEX later, run: ghex update"
+        echo "To update GHOX later, run: ghox update"
+        if command -v ghex &> /dev/null; then
+            echo ""
+            warn "An older 'ghex' binary is still installed at $(which ghex); GHEX has been renamed to GHOX."
+        fi
     else
-        warn "Installation completed but 'ghex' not found in PATH"
+        warn "Installation completed but 'ghox' not found in PATH"
         echo "You may need to add ${INSTALL_DIR} to your PATH"
     fi
 }
@@ -149,17 +181,22 @@ verify_installation() {
 main() {
     print_banner
     
-    local os=$(detect_os)
-    local arch=$(detect_arch)
-    
+    local os arch
+    os=$(detect_os) || exit 1
+    arch=$(detect_arch) || exit 1
+
     info "Detected OS: ${os}, Architecture: ${arch}"
     
     local version=${1:-$(get_latest_version)}
     if [ -z "$version" ]; then
         error "Could not determine latest version"
     fi
+    case "$version" in
+        v*) ;;
+        *) version="v${version}" ;;
+    esac
     
-    info "Installing GHEX ${version}..."
+    info "Installing GHOX ${version}..."
     
     download_and_install "$version" "$os" "$arch"
     verify_installation

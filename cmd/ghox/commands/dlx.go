@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dwirx/ghex/internal/ui"
-	"github.com/dwirx/ghex/pkg/download"
+	"github.com/podsni/ghox/internal/ui"
+	"github.com/podsni/ghox/pkg/download"
 	"github.com/spf13/cobra"
 )
 
@@ -32,7 +32,9 @@ func NewDlxCmd() *cobra.Command {
 					ShowInfo:        showInfo,
 					FollowRedirects: true,
 				}
-				_ = download.FromURL(args[0], opts)
+				if err := download.FromURL(args[0], opts); err != nil {
+					showFailure(err.Error())
+				}
 			} else {
 				runDlxMenu()
 			}
@@ -70,7 +72,7 @@ func newDlxFileCmd() *cobra.Command {
 				OutputDir: outputDir,
 			}
 			if err := download.GitFile(args[0], opts); err != nil {
-				ui.ShowError(err.Error())
+				showFailure(err.Error())
 			}
 		},
 	}
@@ -98,7 +100,7 @@ func newDlxDirCmd() *cobra.Command {
 				Depth:     depth,
 			}
 			if err := download.GitDirectory(args[0], opts); err != nil {
-				ui.ShowError(err.Error())
+				showFailure(err.Error())
 			}
 		},
 	}
@@ -128,7 +130,7 @@ func newDlxReleaseCmd() *cobra.Command {
 				ListOnly:  listOnly,
 			}
 			if err := download.GitRelease(args[0], opts); err != nil {
-				ui.ShowError(err.Error())
+				showFailure(err.Error())
 			}
 		},
 	}
@@ -148,7 +150,7 @@ func newDlxListCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := downloadFromFileList(args[0]); err != nil {
-				ui.ShowError(err.Error())
+				showFailure(err.Error())
 			}
 		},
 	}
@@ -219,7 +221,7 @@ func runDlxMenu() {
 func runDownloadURL() {
 	url := ui.Prompt("Enter URL to download")
 	if url == "" {
-		ui.ShowError("URL is required")
+		showFailure("URL is required")
 		return
 	}
 
@@ -234,14 +236,14 @@ func runDownloadURL() {
 	}
 
 	if err := download.FromURL(url, opts); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 	}
 }
 
 func runDownloadGitFile() {
 	url := ui.Prompt("Enter Git file URL (e.g., https://github.com/user/repo/blob/main/file.txt)")
 	if url == "" {
-		ui.ShowError("URL is required")
+		showFailure("URL is required")
 		return
 	}
 
@@ -254,14 +256,14 @@ func runDownloadGitFile() {
 	}
 
 	if err := download.GitFile(url, opts); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 	}
 }
 
 func runDownloadGitDir() {
 	url := ui.Prompt("Enter Git directory URL (e.g., https://github.com/user/repo/tree/main/src)")
 	if url == "" {
-		ui.ShowError("URL is required")
+		showFailure("URL is required")
 		return
 	}
 
@@ -275,14 +277,14 @@ func runDownloadGitDir() {
 	}
 
 	if err := download.GitDirectory(url, opts); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 	}
 }
 
 func runDownloadRelease() {
 	url := ui.Prompt("Enter GitHub repo URL (e.g., https://github.com/user/repo)")
 	if url == "" {
-		ui.ShowError("URL is required")
+		showFailure("URL is required")
 		return
 	}
 
@@ -297,18 +299,18 @@ func runDownloadRelease() {
 	}
 
 	if err := download.GitRelease(url, opts); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 	}
 }
 
 func runDownloadFromList() {
 	filePath := ui.Prompt("Enter path to URL list file")
 	if filePath == "" {
-		ui.ShowError("File path is required")
+		showFailure("File path is required")
 		return
 	}
 
 	if err := downloadFromFileList(filePath); err != nil {
-		ui.ShowError(err.Error())
+		showFailure(err.Error())
 	}
 }

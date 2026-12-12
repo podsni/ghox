@@ -1,4 +1,4 @@
-// Package update provides self-update functionality for ghex
+// Package update provides self-update functionality for ghox
 package update
 
 import "errors"
@@ -15,5 +15,6 @@ var (
 	ErrInvalidVersion    = errors.New("invalid version format")
 	ErrAssetNotFound     = errors.New("no compatible asset found for this platform")
 	ErrNetworkError      = errors.New("network error while contacting GitHub")
+	ErrNoReleases        = errors.New("no releases found")
 	ErrExtractFailed     = errors.New("failed to extract downloaded archive")
 )
