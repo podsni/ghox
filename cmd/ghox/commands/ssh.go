@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/podsni/ghox/internal/config"
+	"github.com/podsni/ghox/internal/git"
+	platformutil "github.com/podsni/ghox/internal/platform"
 	"github.com/podsni/ghox/internal/ssh"
 	"github.com/podsni/ghox/internal/ui"
 	"github.com/spf13/cobra"
@@ -28,13 +30,43 @@ func NewGlobalSSHCmd() *cobra.Command {
 // NewTestCmd creates the test connection command
 func NewTestCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "test",
-		Short: "Test SSH/Token connection",
-		Long:  "Test SSH key or token authentication for an account",
+		Use:     "test [account]",
+		Short:   "Test SSH/Token connection",
+		Long:    "Test SSH key and/or token authentication for an account.\nWith an account name every configured method is tested without prompts.",
+		Example: "  ghox test\n  ghox test work",
+		Args:    cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			cfg := loadConfigOrExit()
+			if len(args) > 0 {
+				runTestAccount(cfg, args[0])
+				return
+			}
 			runTestConnection(cfg)
 		},
+	}
+}
+
+// runTestAccount tests every method configured for one account (non-interactive)
+func runTestAccount(cfg *config.AppConfig, name string) {
+	idx := findAccountIndex(cfg, name)
+	if idx < 0 {
+		showFailure(fmt.Sprintf("Account '%s' not found", name))
+		return
+	}
+	acc := cfg.Accounts[idx]
+	ui.ShowSection(fmt.Sprintf("Test Connection: %s", acc.Name))
+	if acc.SSH == nil && acc.Token == nil {
+		showFailure("Account has neither an SSH key nor a token configured")
+		return
+	}
+	if acc.SSH != nil {
+		TestAccountSSH(&acc, true)
+	}
+	if acc.Token != nil {
+		if acc.SSH != nil {
+			fmt.Println()
+		}
+		TestAccountToken(&acc, true)
 	}
 }
 
@@ -50,20 +82,24 @@ func NewSSHCmd() *cobra.Command {
 	}
 
 	sshCmd.AddCommand(&cobra.Command{
-		Use:   "generate",
-		Short: "Generate a new SSH key",
+		Use:     "generate [account]",
+		Short:   "Generate a new SSH key for an account",
+		Example: "  ghox ssh generate\n  ghox ssh generate work",
+		Args:    cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			cfg := loadConfigOrExit()
-			runGenerateSSHKey(cfg)
+			runGenerateSSHKey(cfg, args...)
 		},
 	})
 
 	sshCmd.AddCommand(&cobra.Command{
-		Use:   "import",
-		Short: "Import an existing SSH key",
+		Use:     "import [account] [source-key]",
+		Short:   "Import an existing SSH private key into ~/.ssh for an account",
+		Example: "  ghox ssh import\n  ghox ssh import work /media/usb/id_ed25519",
+		Args:    cobra.MaximumNArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			cfg := loadConfigOrExit()
-			runImportSSHKey(cfg)
+			runImportSSHKey(cfg, args...)
 		},
 	})
 
@@ -127,105 +163,107 @@ func runSSHMenu(cfg *config.AppConfig) {
 	}
 }
 
-func runGenerateSSHKey(cfg *config.AppConfig) {
-	if len(cfg.Accounts) == 0 {
-		ui.ShowWarning("No accounts configured. Add an account first.")
-		return
+// pickAccount returns the index of the account named in args[0], or lets the
+// user pick one interactively. ok is false when nothing was chosen.
+func pickAccount(cfg *config.AppConfig, title string, args []string) (int, bool) {
+	if len(args) > 0 && args[0] != "" {
+		idx := findAccountIndex(cfg, args[0])
+		if idx < 0 {
+			showFailure(fmt.Sprintf("Account '%s' not found", args[0]))
+			return -1, false
+		}
+		return idx, true
 	}
-
-	// Build items for selector
 	items := make([]ui.SelectorItem, len(cfg.Accounts))
 	for i, acc := range cfg.Accounts {
-		desc := ""
+		desc := "No SSH configured"
 		if acc.SSH != nil {
 			desc = acc.SSH.KeyPath
-		} else {
-			desc = "No SSH configured"
 		}
-		items[i] = ui.SelectorItem{
-			Title:       acc.Name,
-			Description: desc,
-			Value:       acc.Name,
-		}
+		items[i] = ui.SelectorItem{Title: acc.Name, Description: desc, Value: acc.Name}
 	}
-
-	idx, err := ui.RunSelector("Select Account for SSH Key Generation", items)
+	idx, err := ui.RunSelector(title, items)
 	if err != nil {
 		showFailure(fmt.Sprintf("Selection error: %v", err))
-		return
+		return -1, false
 	}
 	if idx < 0 {
 		ui.ShowInfo("Cancelled")
+		return -1, false
+	}
+	return idx, true
+}
+
+func runGenerateSSHKey(cfg *config.AppConfig, args ...string) {
+	if len(cfg.Accounts) == 0 {
+		showFailure("No accounts configured. Add an account first ('ghox add').")
 		return
 	}
 
+	idx, ok := pickAccount(cfg, "Select Account for SSH Key Generation", args)
+	if !ok {
+		return
+	}
 	acc := &cfg.Accounts[idx]
 	if acc.SSH == nil {
-		ui.ShowWarning("Account has no SSH configuration")
-		return
+		// Give a token-only account an SSH key
+		acc.SSH = &config.SshConfig{
+			KeyPath: strings.TrimSpace(ui.PromptWithDefault("SSH key path", fmt.Sprintf("~/.ssh/id_ed25519_%s", acc.Name))),
+		}
+		if acc.SSH.KeyPath == "" {
+			showFailure("SSH key path is required")
+			return
+		}
 	}
+	generateKeyForAccount(cfg, acc)
+}
 
+// generateKeyForAccount creates acc's key, saves the account and shows the public key
+func generateKeyForAccount(cfg *config.AppConfig, acc *config.Account) {
 	comment := acc.GitEmail
 	if comment == "" {
 		comment = acc.GitUserName
 	}
 	if comment == "" {
-		comment = fmt.Sprintf("%s@github", acc.Name)
+		comment = acc.Name
 	}
 
 	fmt.Println()
 	spinner := ui.NewSpinner("Generating SSH key...")
 	spinner.Start()
-
 	if err := ssh.GenerateKey(acc.SSH.KeyPath, comment); err != nil {
 		spinner.StopWithError(fmt.Sprintf("Failed to generate key: %v", err))
 		exitStatus = 1
 		return
 	}
-
 	spinner.StopWithSuccess(fmt.Sprintf("Generated SSH key: %s", acc.SSH.KeyPath))
-	ui.ShowInfo(fmt.Sprintf("Public key: %s.pub", acc.SSH.KeyPath))
+
+	if err := config.Save(cfg); err != nil {
+		ui.ShowWarning(fmt.Sprintf("Failed to save config: %v", err))
+	}
+	showPublicKey(ExpandKeyPath(acc.SSH.KeyPath))
+	ui.ShowInfo(fmt.Sprintf("Add it at: %s", GetPlatformInfo(acc).KeysURL))
 }
 
-func runImportSSHKey(cfg *config.AppConfig) {
+func runImportSSHKey(cfg *config.AppConfig, args ...string) {
 	if len(cfg.Accounts) == 0 {
-		ui.ShowWarning("No accounts configured. Add an account first.")
+		showFailure("No accounts configured. Add an account first ('ghox add').")
 		return
 	}
 
-	// Build items for selector
-	items := make([]ui.SelectorItem, len(cfg.Accounts))
-	for i, acc := range cfg.Accounts {
-		desc := ""
-		if acc.SSH != nil {
-			desc = acc.SSH.KeyPath
-		} else {
-			desc = "No SSH configured"
-		}
-		items[i] = ui.SelectorItem{
-			Title:       acc.Name,
-			Description: desc,
-			Value:       acc.Name,
-		}
-	}
-
-	idx, err := ui.RunSelector("Select Account for SSH Key Import", items)
-	if err != nil {
-		showFailure(fmt.Sprintf("Selection error: %v", err))
+	idx, ok := pickAccount(cfg, "Select Account for SSH Key Import", args)
+	if !ok {
 		return
 	}
-	if idx < 0 {
-		ui.ShowInfo("Cancelled")
-		return
-	}
-
 	acc := &cfg.Accounts[idx]
 
 	// Show existing SSH keys for selection
 	existingKeys, _ := ssh.ListPrivateKeys()
 	var srcPath string
 
-	if len(existingKeys) > 0 {
+	if len(args) > 1 {
+		srcPath = args[1]
+	} else if len(existingKeys) > 0 {
 		keyItems := make([]ui.SelectorItem, len(existingKeys)+1)
 		for i, key := range existingKeys {
 			keyItems[i] = ui.SelectorItem{
@@ -258,6 +296,10 @@ func runImportSSHKey(cfg *config.AppConfig) {
 		showFailure("Source path is required")
 		return
 	}
+	if !platformutil.FileExists(ExpandKeyPath(srcPath)) {
+		showFailure(fmt.Sprintf("Source key not found: %s", srcPath))
+		return
+	}
 
 	// Keep only a file name: the key always lands inside ~/.ssh
 	destName := filepath.Base(ui.PromptWithDefault("Destination filename", fmt.Sprintf("id_ed25519_%s", acc.Name)))
@@ -284,11 +326,8 @@ func runImportSSHKey(cfg *config.AppConfig) {
 	acc.SSH.KeyPath = destPath
 
 	// Ask if user wants to set as default
-	if ui.Confirm("Set as default SSH key for github.com?") {
-		host := "github.com"
-		if acc.Platform != nil && acc.Platform.Domain != "" {
-			host = acc.Platform.Domain
-		}
+	host := git.HostWithoutPort(GetPlatformInfo(acc).Host)
+	if ui.Confirm(fmt.Sprintf("Also make it the default key for every repository on %s (~/.ssh/config)?", host)) {
 		if err := ssh.EnsureConfigBlock(host, destPath, host); err != nil {
 			ui.ShowWarning(fmt.Sprintf("Failed to configure SSH: %v", err))
 		} else {
@@ -309,10 +348,7 @@ func runImportSSHKey(cfg *config.AppConfig) {
 
 	// Ask if user wants to test connection
 	if ui.Confirm("Test SSH connection now?") {
-		host := "github.com"
-		if acc.Platform != nil && acc.Platform.Domain != "" {
-			host = acc.Platform.Domain
-		}
+		host := GetPlatformInfo(acc).Host
 
 		// Expand destPath for testing
 		expandedDest := ExpandKeyPath(destPath)
@@ -369,7 +405,7 @@ func runSwitchGlobalSSH(cfg *config.AppConfig) {
 			}
 		}
 
-		idx, err := ui.RunSelector("Select SSH Key for Global Use", items)
+		idx, err := ui.RunSelector("Select default SSH key for github.com", items)
 		if err != nil || idx < 0 {
 			return
 		}
@@ -442,32 +478,12 @@ func runSwitchGlobalSSH(cfg *config.AppConfig) {
 
 	acc := sshAccounts[idx]
 
-	// Get platform-specific host
-	host := "github.com"
-	platformName := "GitHub"
-	platformIcon := "🐙"
-	if acc.Platform != nil {
-		switch acc.Platform.Type {
-		case "gitlab":
-			host = "gitlab.com"
-			platformName = "GitLab"
-			platformIcon = "🦊"
-		case "bitbucket":
-			host = "bitbucket.org"
-			platformName = "Bitbucket"
-			platformIcon = "🪣"
-		case "gitea":
-			platformName = "Gitea"
-			platformIcon = "🍵"
-		case "codeberg":
-			host = "codeberg.org"
-			platformName = "Codeberg"
-			platformIcon = "🏔️"
-		}
-		if acc.Platform.Domain != "" {
-			host = acc.Platform.Domain
-		}
-	}
+	// Get platform-specific host (a custom SSH port is kept for the test only)
+	platform := GetPlatformInfo(&acc)
+	sshHost := platform.Host
+	host := git.HostWithoutPort(sshHost)
+	platformName := platform.Name
+	platformIcon := platform.Icon
 
 	keyPath := acc.SSH.KeyPath
 
@@ -523,7 +539,7 @@ func runSwitchGlobalSSH(cfg *config.AppConfig) {
 		spinner := ui.NewSpinner(fmt.Sprintf("Testing SSH connection to %s (%s)...", platformName, host))
 		spinner.Start()
 
-		ok, msg, _ := ssh.TestConnectionWithKey(host, expandedPath)
+		ok, msg, _ := ssh.TestConnectionWithKey(sshHost, expandedPath)
 		if ok {
 			spinner.StopWithSuccess(fmt.Sprintf("SSH: %s", msg))
 		} else {
@@ -531,22 +547,7 @@ func runSwitchGlobalSSH(cfg *config.AppConfig) {
 			exitStatus = 1
 			ui.ShowWarning(fmt.Sprintf("Make sure your SSH key is added to %s:", platformName))
 			ui.ShowInfo(fmt.Sprintf("1. Copy your public key: cat %s.pub", keyPath))
-			platformType := "github"
-			if acc.Platform != nil {
-				platformType = acc.Platform.Type
-			}
-			switch platformType {
-			case "gitlab":
-				ui.ShowInfo("2. Add it at: https://gitlab.com/-/profile/keys")
-			case "bitbucket":
-				ui.ShowInfo("2. Add it at: https://bitbucket.org/account/settings/ssh-keys/")
-			case "codeberg":
-				ui.ShowInfo("2. Add it at: https://codeberg.org/user/settings/keys")
-			case "gitea":
-				ui.ShowInfo("2. Add it at your Gitea instance: /user/settings/keys")
-			default:
-				ui.ShowInfo("2. Add it at: https://github.com/settings/keys")
-			}
+			ui.ShowInfo(fmt.Sprintf("2. Add it at: %s", platform.KeysURL))
 		}
 	}
 }

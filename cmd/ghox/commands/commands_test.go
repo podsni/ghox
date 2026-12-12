@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/podsni/ghox/internal/config"
 )
@@ -83,8 +84,11 @@ func TestFindAccountIndex(t *testing.T) {
 }
 
 func TestShortTimestampNeverPanics(t *testing.T) {
-	if got := shortTimestamp("2026-12-12T10:20:30Z"); got != "2026-12-12T10:20:30" {
-		t.Errorf("got %q", got)
+	oldLocal := time.Local
+	time.Local = time.FixedZone("WIB", 7*3600)
+	t.Cleanup(func() { time.Local = oldLocal })
+	if got := shortTimestamp("2026-12-12T10:20:30Z"); got != "2026-12-12 17:20:30" {
+		t.Errorf("UTC timestamp should be shown in local time, got %q", got)
 	}
 	for _, ts := range []string{"", "x", "2026-12-12"} {
 		if got := shortTimestamp(ts); got != ts {

@@ -37,18 +37,54 @@ func NewStatusCmd() *cobra.Command {
 
 // NewSwitchCmd creates the switch command
 func NewSwitchCmd() *cobra.Command {
-	return &cobra.Command{
+	var method string
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "switch [account]",
-		Short: "Switch to a specific account",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "Switch this repository to an account",
+		Long: `Switch the current repository to an account: sets the local git
+user.name/user.email, rewrites the origin URL (SSH or HTTPS) and configures
+the SSH key (core.sshCommand) or token (credential store) for this repository
+only. Without an account name an interactive selector is shown.`,
+		Example: "  ghox switch work\n  ghox switch work --method token",
+		Args:    cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
+			if method != "" && method != "ssh" && method != "token" {
+				showFailure(fmt.Sprintf("Invalid --method %q (use ssh or token)", method))
+				return
+			}
 			if len(args) > 0 {
-				runSwitchTo(args[0])
+				switchForce = force
+				runSwitchTo(args[0], method)
 			} else {
 				runSwitch()
 			}
 		},
 	}
+	cmd.Flags().StringVarP(&method, "method", "m", "", "authentication method: ssh or token (default: ssh when configured)")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "switch even if origin is on a different host than the account")
+	return cmd
+}
+
+// switchForce is set by "switch --force"
+var switchForce bool
+
+// confirmHostChange guards against pointing origin at another host by
+// accident. Interactive runs ask; "switch <name>" needs --force.
+func confirmHostChange(manager *account.Manager, name, repoPath string, interactive bool) bool {
+	remoteHost, acctHost, mismatch := manager.HostMismatch(name, repoPath)
+	if !mismatch {
+		return true
+	}
+	ui.ShowWarning(fmt.Sprintf("origin is on %s but account '%s' uses %s; switching would point origin at %s", remoteHost, name, acctHost, acctHost))
+	if interactive {
+		return ui.Confirm("Switch anyway?")
+	}
+	if switchForce {
+		return true
+	}
+	showFailure("Not switched (use --force to switch anyway)")
+	return false
 }
 
 // NewAddCmd creates the add command
@@ -65,16 +101,23 @@ func NewAddCmd() *cobra.Command {
 
 // NewRemoveCmd creates the remove command
 func NewRemoveCmd() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   "remove [account]",
 		Short: "Remove an account",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			cfg := loadConfigOrExit()
+			removeSkipConfirm = yes
 			runRemoveAccount(cfg, args...)
 		},
 	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
+	return cmd
 }
+
+// removeSkipConfirm is set by "remove --yes"
+var removeSkipConfirm bool
 
 // NewEditCmd creates the edit command
 func NewEditCmd() *cobra.Command {
@@ -128,7 +171,9 @@ func runStatus() {
 	fmt.Println()
 	fmt.Println(ui.Primary("🔐 Active Account"))
 	ui.ShowSeparator()
-	if matchScore != nil && matchScore.IsActive {
+	if matchScore != nil && matchScore.IsActive && matchScore.Ambiguous {
+		ui.ShowWarning("Several accounts match this repository equally; run 'ghox switch <account>' to pick one")
+	} else if matchScore != nil && matchScore.IsActive {
 		ui.ShowKeyValue("Account", ui.Success(matchScore.AccountName))
 		ui.ShowKeyValue("Confidence", fmt.Sprintf("%d%% (%s)", matchScore.Score, strings.Join(matchScore.MatchedFields, ", ")))
 	} else {
@@ -245,6 +290,10 @@ func runSwitch() {
 	}
 
 	acc := cfg.Accounts[idx]
+	if !confirmHostChange(manager, acc.Name, cwd, true) {
+		ui.ShowInfo("Cancelled")
+		return
+	}
 
 	// Select method if both available
 	method := account.MethodSSH
@@ -277,7 +326,7 @@ func runSwitch() {
 	ui.ShowSuccess(fmt.Sprintf("Switched to account: %s (%s)", acc.Name, method))
 }
 
-func runSwitchTo(accountName string) {
+func runSwitchTo(accountName, requestedMethod string) {
 	cfg, err := config.Load()
 	if err != nil {
 		showFailure(fmt.Sprintf("Failed to load config: %v", err))
@@ -298,8 +347,25 @@ func runSwitchTo(accountName string) {
 	}
 
 	method := account.MethodSSH
-	if acc.SSH == nil && acc.Token != nil {
+	switch requestedMethod {
+	case "token":
 		method = account.MethodToken
+	case "ssh":
+	default:
+		if acc.SSH == nil && acc.Token != nil {
+			method = account.MethodToken
+		}
+	}
+	if method == account.MethodSSH && acc.SSH == nil {
+		showFailure(fmt.Sprintf("Account '%s' has no SSH key configured", acc.Name))
+		return
+	}
+	if method == account.MethodToken && acc.Token == nil {
+		showFailure(fmt.Sprintf("Account '%s' has no token configured", acc.Name))
+		return
+	}
+	if !confirmHostChange(manager, acc.Name, cwd, false) {
+		return
 	}
 
 	if err := manager.Switch(acc.Name, method, cwd); err != nil {
@@ -311,7 +377,10 @@ func runSwitchTo(accountName string) {
 		ui.ShowWarning(fmt.Sprintf("Failed to save config: %v", err))
 	}
 
-	ui.ShowSuccess(fmt.Sprintf("Switched to account: %s", acc.Name))
+	ui.ShowSuccess(fmt.Sprintf("Switched to account: %s (%s)", acc.Name, method))
+	if remoteURL, err := git.GetRemoteURL("origin", cwd); err == nil {
+		ui.ShowInfo(fmt.Sprintf("origin → %s", remoteURL))
+	}
 }
 
 func runAddAccount(cfg *config.AppConfig) {
@@ -356,13 +425,9 @@ func runAddAccount(cfg *config.AppConfig) {
 	platformType := platformItems[platformIdx].Value
 
 	// Prompt for custom domain if needed
-	customDomain := ""
-	if platformType == account.PlatformGitea || platformType == account.PlatformOther {
-		customDomain = ui.Prompt("Custom domain (e.g., git.company.com)")
-		if customDomain == "" {
-			showFailure("A custom domain is required for this platform")
-			return
-		}
+	customDomain, ok := promptDomain(platformType, "")
+	if !ok {
+		return
 	}
 
 	// Interactive method selection
@@ -451,6 +516,21 @@ func runAddAccount(cfg *config.AppConfig) {
 				KeyPath:   ui.PromptWithDefault("SSH key path", fmt.Sprintf("~/.ssh/id_ed25519_%s", name)),
 				HostAlias: ui.PromptWithDefault("SSH host alias", fmt.Sprintf("%s-%s", platformType, name)),
 			}
+		}
+	}
+
+	if acc.SSH != nil {
+		acc.SSH.KeyPath = strings.TrimSpace(acc.SSH.KeyPath)
+		if acc.SSH.KeyPath == "" {
+			showFailure("SSH key path is required")
+			return
+		}
+		comment := gitEmail
+		if comment == "" {
+			comment = name
+		}
+		if !ensureKeyExists(acc.SSH.KeyPath, comment) {
+			return
 		}
 	}
 
@@ -567,9 +647,60 @@ func runEditAccount(cfg *config.AppConfig, preselect ...string) {
 		showFailure(fmt.Sprintf("Account with name '%s' already exists", newName))
 		return
 	}
+	if newName != acc.Name {
+		// Keep stored health results attached to the renamed account
+		for i := range cfg.HealthChecks {
+			if strings.EqualFold(cfg.HealthChecks[i].AccountName, acc.Name) {
+				cfg.HealthChecks[i].AccountName = newName
+			}
+		}
+	}
 	acc.Name = newName
-	acc.GitUserName = ui.PromptWithDefault("Git user.name", acc.GitUserName)
-	acc.GitEmail = ui.PromptWithDefault("Git user.email", acc.GitEmail)
+	acc.GitUserName = strings.TrimSpace(ui.PromptWithDefault("Git user.name", acc.GitUserName))
+	acc.GitEmail = strings.TrimSpace(ui.PromptWithDefault("Git user.email", acc.GitEmail))
+
+	platformType := account.PlatformGitHub
+	if acc.Platform != nil && acc.Platform.Type != "" {
+		platformType = acc.Platform.Type
+	}
+	if platformAllowsDomain(platformType) {
+		current := ""
+		if acc.Platform != nil {
+			current = acc.Platform.Domain
+		}
+		domain, ok := promptDomain(platformType, current)
+		if !ok {
+			return
+		}
+		if acc.Platform == nil {
+			acc.Platform = &config.PlatformConfig{Type: platformType}
+		}
+		acc.Platform.Domain = domain
+	}
+
+	if acc.SSH != nil {
+		keyPath := strings.TrimSpace(ui.PromptWithDefault("SSH key path", acc.SSH.KeyPath))
+		if keyPath == "" {
+			showFailure("SSH key path is required")
+			return
+		}
+		if keyPath != acc.SSH.KeyPath {
+			if !ensureKeyExists(keyPath, acc.Name) {
+				return
+			}
+			ui.ShowInfo("Repositories already switched to this account keep the old key until you run 'ghox switch' in them again")
+		}
+		acc.SSH.KeyPath = keyPath
+	}
+
+	if acc.Token != nil {
+		if username := strings.TrimSpace(ui.PromptWithDefault("Token username", acc.Token.Username)); username != "" {
+			acc.Token.Username = username
+		}
+		if token := ui.PromptPassword("New token (leave empty to keep the current one)"); token != "" {
+			acc.Token.Token = token
+		}
+	}
 
 	if err := config.Save(cfg); err != nil {
 		showFailure(fmt.Sprintf("Failed to save config: %v", err))
@@ -621,7 +752,11 @@ func runRemoveAccount(cfg *config.AppConfig, preselect ...string) {
 
 	acc := cfg.Accounts[idx]
 	fmt.Println()
-	if !ui.Confirm(fmt.Sprintf("Remove account '%s'?", acc.Name)) {
+	if !removeSkipConfirm && !ui.StdinIsTerminal() {
+		showFailure(fmt.Sprintf("Not removing '%s': no terminal to confirm (pass --yes)", acc.Name))
+		return
+	}
+	if !removeSkipConfirm && !ui.Confirm(fmt.Sprintf("Remove account '%s'?", acc.Name)) {
 		ui.ShowInfo("Cancelled")
 		return
 	}
@@ -632,10 +767,30 @@ func runRemoveAccount(cfg *config.AppConfig, preselect ...string) {
 		return
 	}
 
+	// Forget stored health results for the account
+	kept := cfg.HealthChecks[:0]
+	for _, h := range cfg.HealthChecks {
+		if !strings.EqualFold(h.AccountName, acc.Name) {
+			kept = append(kept, h)
+		}
+	}
+	cfg.HealthChecks = kept
+
 	if err := config.Save(cfg); err != nil {
 		showFailure(fmt.Sprintf("Failed to save config: %v", err))
 		return
 	}
 
 	ui.ShowSuccess(fmt.Sprintf("Account '%s' removed", acc.Name))
+
+	// Don't leave the account's token behind in ~/.git-credentials
+	if acc.Token != nil {
+		info := GetPlatformInfo(&acc)
+		host := git.HostWithoutPort(info.Host)
+		if removed, err := git.RemoveCredential(acc.Token.Username, host); err != nil {
+			ui.ShowWarning(fmt.Sprintf("Could not remove stored credential for %s: %v", host, err))
+		} else if removed {
+			ui.ShowInfo(fmt.Sprintf("Removed stored token for %s@%s from ~/.git-credentials", acc.Token.Username, host))
+		}
+	}
 }

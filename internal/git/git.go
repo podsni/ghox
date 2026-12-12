@@ -109,6 +109,169 @@ func GetCurrentBranch(path string) (string, error) {
 	return shell.RunInDir(path, "git", "branch", "--show-current")
 }
 
+// RemoveCredential deletes the stored credential for username@host from the
+// .git-credentials file ghox manages. It reports whether a line was removed.
+func RemoveCredential(username, host string) (bool, error) {
+	credPath := platform.GetGitCredentialsPath()
+	data, err := os.ReadFile(credPath)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var kept []string
+	removed := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if u, err := url.Parse(trimmed); err == nil && u.User != nil &&
+			strings.EqualFold(u.Host, host) && u.User.Username() == username {
+			removed = true
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	if !removed {
+		return false, nil
+	}
+	content := strings.Join(kept, "\n")
+	if content != "" {
+		content += "\n"
+	}
+	return true, writeFileAtomic(credPath, []byte(content), 0600)
+}
+
+// writeFileAtomic writes data via a temp file + rename in the same directory
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(perm); err != nil && !platform.IsWindows() {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+// GetLocalConfig reads a key from the repository's own .git/config ("" when unset)
+func GetLocalConfig(key, path string) string {
+	out, err := shell.RunInDir(path, "git", "config", "--local", "--get", key)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// SetLocalConfig sets a key in the repository's own .git/config
+func SetLocalConfig(key, value, path string) error {
+	_, err := shell.RunInDir(path, "git", "config", "--local", key, value)
+	return err
+}
+
+// UnsetLocalConfig removes a key from the repository's .git/config (no error if unset)
+func UnsetLocalConfig(key, path string) error {
+	if GetLocalConfig(key, path) == "" {
+		return nil
+	}
+	_, err := shell.RunInDir(path, "git", "config", "--local", "--unset-all", key)
+	return err
+}
+
+// SSHCommandForKey returns a core.sshCommand value that makes git use exactly
+// this key for one repository, without touching ~/.ssh/config. Git runs it
+// through a POSIX shell (also on Windows), so the path uses forward slashes
+// and is double-quoted.
+func SSHCommandForKey(keyPath string) string {
+	p := filepath.ToSlash(keyPath)
+	r := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "\\$", "`", "\\`")
+	return "ssh -i \"" + r.Replace(p) + "\" -o IdentitiesOnly=yes"
+}
+
+// KeyFromSSHCommand extracts the -i key path from a core.sshCommand value
+func KeyFromSSHCommand(cmd string) string {
+	fields := splitShellWords(cmd)
+	for i, f := range fields {
+		if f == "-i" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+		if strings.HasPrefix(f, "-i") && len(f) > 2 {
+			return f[2:]
+		}
+	}
+	return ""
+}
+
+// splitShellWords splits a simple shell command line honoring quotes and backslash escapes
+func splitShellWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	inWord := false
+	var quote rune
+	escaped := false
+	for _, c := range s {
+		switch {
+		case escaped:
+			cur.WriteRune(c)
+			escaped = false
+		case c == '\\' && quote != '\'':
+			escaped = true
+			inWord = true
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(c)
+			}
+		case c == '"' || c == '\'':
+			quote = c
+			inWord = true
+		case c == ' ' || c == '\t':
+			if inWord {
+				words = append(words, cur.String())
+				cur.Reset()
+				inWord = false
+			}
+		default:
+			cur.WriteRune(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, cur.String())
+	}
+	return words
+}
+
+// CredentialUsername returns the username stored for host in the
+// .git-credentials file ghox manages ("" when there is none)
+func CredentialUsername(host string) string {
+	data, err := os.ReadFile(platform.GetGitCredentialsPath())
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		u, err := url.Parse(strings.TrimSpace(line))
+		if err != nil || u.User == nil || !strings.EqualFold(u.Host, host) {
+			continue
+		}
+		return u.User.Username()
+	}
+	return ""
+}
+
 // EnsureCredentialStore sets up the git credential store for the repository at path
 func EnsureCredentialStore(path string) error {
 	if path == "" {
@@ -219,6 +382,8 @@ func TokenAPIBase(platformType, domain, apiURL string) string {
 	if apiURL != "" {
 		return strings.TrimRight(apiURL, "/")
 	}
+	// A port in the domain is the SSH port; the API is served over HTTPS
+	domain = HostWithoutPort(NormalizeHost(domain))
 	switch strings.ToLower(platformType) {
 	case "gitlab":
 		if domain == "" {

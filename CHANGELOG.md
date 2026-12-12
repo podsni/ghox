@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+Every command was exercised end to end (isolated home, local git remotes, local HTTP and mock release servers, PTY-driven prompts); the problems found are fixed below.
+
+### Changed
+- `switch` pins the account's SSH key per repository (`core.sshCommand`) instead of rewriting `Host github.com` in `~/.ssh/config`, which used to change the key for every other repository on that host
+- `switch` accepts `--method ssh|token` and `--force`; switching to an account on a different host than the remote asks first (or needs `--force` without a terminal)
+- Switching clears `user.name`/`user.email` the account doesn't define and clears a pinned SSH key on token switches, so nothing from the previous account lingers
+- Account detection (`status`, `list`) rewritten: scores identity, the pinned SSH key / stored token user and the host; the platform alone no longer marks an account active; ties are reported as ambiguous
+- `ghox remove` needs `--yes` without a terminal and also deletes the account's token from `~/.git-credentials` and its health results
+- Spinners and progress bars are only drawn on a terminal (clean logs/CI output); progress shows KB/MB
+
+### Added
+- Self-hosted GitLab domains; custom domains are normalized (`https://Git.Example.org/` -> `git.example.org`) and validated; `host:port` domains use `ssh://` remotes with that port
+- `add`/`edit` offer to generate a missing SSH key and print the public key with the platform's key settings URL; `edit` can change domain, key path and token
+- `ssh generate [account]` (also for token-only accounts), `ssh import [account] [key-file]`, `test [account]`
+- `dlx`: Content-Disposition and post-redirect file names, `raw.githubusercontent.com` URLs, `-o` with sub-directories, `dlx list -d/-w` with per-file progress and summary, `dlx release -a` downloads matching assets without a prompt
+- `GHOX_GITHUB_API` to point `ghox update` at a mirror/test server; `GHOX_VERSION` in `install.sh`/`install.ps1` to pin a release
+- Cross-platform end-to-end tests (`cmd/ghox/e2e_test.go`) that build the binary and run switch/status/remove, dlx, git shortcuts, uninstall and update checks in an isolated home
+
+### Fixed
+- `update --rollback` failed with "text file busy" on Linux (restore now stages and renames like an update)
+- `health` counted an account whose only method failed as a warning; `list` showed `SSH:✓` after a failed connection test
+- `shove`/`shovenc` only added files under the current directory, failed when there was nothing to commit and failed on the first push of a new branch
+- `ssh test`/`health` gave an empty reason when SSH could not connect; SSH tests honor custom ports
+- `ssh import`/`global-ssh` assumed github.com for every platform and asked for a destination before checking the source key
+- Interactive selection without a terminal crashed with a `/dev/tty` error; it now says to pass the account name
+- `uninstall` could remove `/usr/local/bin/ghox` while a different copy was running; the plan now says whether config is removed or kept
+- Empty config file is treated as an empty configuration; a corrupt one gives a recovery hint and is never overwritten
+- Account table alignment with emoji and long domains; activity log times shown in local time; doubled ✓/✗ marks in test output
+- `setmail` warns about values that are not email addresses; `install.sh` reports the version of the binary it just installed
+
 ## [0.1.0] - 2026-12-12
 
 ### Windows & Linux

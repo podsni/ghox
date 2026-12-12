@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"os"
+
 	"fmt"
+	"golang.org/x/term"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -142,6 +145,9 @@ func (m SelectorModel) Selected() int {
 func RunSelector(title string, items []SelectorItem) (int, error) {
 	if len(items) == 0 {
 		return -1, fmt.Errorf("nothing to select")
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return -1, ErrNotInteractive
 	}
 	model := NewSelector(title, items)
 	p := tea.NewProgram(model)
@@ -288,3 +294,6 @@ func SelectPlatformInteractive() (string, error) {
 
 	return items[idx].Value, nil
 }
+
+// ErrNotInteractive is returned by selectors when stdin is not a terminal
+var ErrNotInteractive = fmt.Errorf("interactive selection needs a terminal (pass the account name as an argument instead)")

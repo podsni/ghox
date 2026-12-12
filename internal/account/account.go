@@ -35,6 +35,16 @@ func (m *Manager) Add(account config.Account) error {
 		}
 	}
 
+	if account.Platform != nil && account.Platform.Domain != "" {
+		domain := git.NormalizeHost(account.Platform.Domain)
+		if err := git.ValidateHost(domain); err != nil {
+			return err
+		}
+		platformCopy := *account.Platform
+		platformCopy.Domain = domain
+		account.Platform = &platformCopy
+	}
+
 	m.cfg.Accounts = append(m.cfg.Accounts, account)
 	return nil
 }
@@ -126,10 +136,28 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 			return fmt.Errorf("failed to set SSH key permissions: %w", err)
 		}
 
-		// Configure SSH host
+		if !platform.FileExists(keyPath) {
+			return fmt.Errorf("SSH key not found: %s (create it with 'ghox ssh generate')", keyPath)
+		}
+
+		// Use the key for this repository only. Writing "Host github.com"
+		// to ~/.ssh/config (as earlier versions did) silently changed the
+		// key of every other repository on the same host.
+		if err := git.SetLocalConfig("core.sshCommand", git.SSHCommandForKey(keyPath), repoPath); err != nil {
+			return fmt.Errorf("failed to configure SSH key for repository: %w", err)
+		}
+
+		// Also provide the account's host alias (ssh -T git@<alias>, cloning
+		// with git@<alias>:owner/repo) without touching the real host entry.
 		sshHost := git.GetPlatformSSHHost(platformType, domain)
-		if err := ssh.EnsureConfigBlock(sshHost, keyPath, sshHost); err != nil {
-			return fmt.Errorf("failed to configure SSH: %w", err)
+		if alias := strings.TrimSpace(account.SSH.HostAlias); alias != "" && !strings.EqualFold(alias, sshHost) {
+			hostOnly := sshHost
+			if i := strings.LastIndex(hostOnly, ":"); i >= 0 {
+				hostOnly = hostOnly[:i]
+			}
+			if err := ssh.EnsureConfigBlock(alias, keyPath, hostOnly); err != nil {
+				return fmt.Errorf("failed to configure SSH host alias: %w", err)
+			}
 		}
 
 		// Set remote URL to SSH format
@@ -149,9 +177,14 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 		}
 
 		// Write credentials
-		host := git.GetPlatformSSHHost(platformType, domain)
+		host := git.HostWithoutPort(git.GetPlatformSSHHost(platformType, domain))
 		if err := git.WriteCredentials(account.Token.Username, account.Token.Token, host); err != nil {
 			return fmt.Errorf("failed to write credentials: %w", err)
+		}
+
+		// A key pinned by an earlier SSH switch is irrelevant over HTTPS
+		if err := git.UnsetLocalConfig("core.sshCommand", repoPath); err != nil {
+			return fmt.Errorf("failed to clear SSH key setting: %w", err)
 		}
 
 		// Set remote URL to HTTPS format
@@ -162,6 +195,19 @@ func (m *Manager) Switch(accountName string, method SwitchMethod, repoPath strin
 
 	default:
 		return fmt.Errorf("unknown method: %s", method)
+	}
+
+	// An account without its own identity must not inherit the previous
+	// account's local user.name/user.email (git falls back to the global one)
+	if account.GitUserName == "" {
+		if err := git.UnsetLocalConfig("user.name", repoPath); err != nil {
+			return fmt.Errorf("failed to clear user.name: %w", err)
+		}
+	}
+	if account.GitEmail == "" {
+		if err := git.UnsetLocalConfig("user.email", repoPath); err != nil {
+			return fmt.Errorf("failed to clear user.email: %w", err)
+		}
 	}
 
 	// Set local git identity
@@ -220,4 +266,33 @@ func (m *Manager) GetRecentActivity(limit int) []config.ActivityLogEntry {
 	}
 
 	return result
+}
+
+// HostMismatch compares the host of the repository's origin with the host of
+// an account. Switching rewrites origin to the account's host, so a mismatch
+// (e.g. a GitLab repository and a GitHub account) usually means the wrong
+// account was picked.
+func (m *Manager) HostMismatch(accountName, repoPath string) (remoteHost, acctHost string, mismatch bool) {
+	acc := m.Find(accountName)
+	if acc == nil {
+		return "", "", false
+	}
+	remoteURL, err := git.GetRemoteURL("origin", repoPath)
+	if err != nil {
+		return "", "", false
+	}
+	info, err := git.ParseURL(remoteURL)
+	if err != nil || info == nil || info.Host == "" {
+		return "", "", false
+	}
+	remoteHost = strings.ToLower(info.Host)
+	acctHost = accountHost(*acc)
+	if remoteHost == acctHost {
+		return remoteHost, acctHost, false
+	}
+	// An SSH host alias of this account (git@github-work:...) is not a mismatch
+	if acc.SSH != nil && strings.EqualFold(acc.SSH.HostAlias, remoteHost) {
+		return remoteHost, acctHost, false
+	}
+	return remoteHost, acctHost, true
 }

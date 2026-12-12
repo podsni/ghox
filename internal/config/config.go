@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,7 +67,13 @@ func (m *Manager) Load() (*AppConfig, error) {
 		}
 
 		// For other errors (e.g. corrupt JSON), report which file is broken
-		return nil, fmt.Errorf("failed to load config %s: %w", path, err)
+		// and how to get going again; the file is never overwritten
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("%s is not a valid ghox config (%v); fix it, or move it aside (e.g. rename it to config.json.bak) to start with an empty configuration", path, err)
+		}
+		return nil, fmt.Errorf("cannot read %s: %w", path, err)
 	}
 
 	// No config file found, return empty config
@@ -76,6 +85,11 @@ func (m *Manager) loadFromPath(path string) (*AppConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
+	}
+
+	// An empty file (e.g. truncated by an editor) is an empty configuration
+	if len(bytes.TrimSpace(data)) == 0 {
+		return NewAppConfig(), nil
 	}
 
 	var cfg AppConfig

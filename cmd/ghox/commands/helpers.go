@@ -57,8 +57,21 @@ func GetPlatformInfo(acc *config.Account) PlatformInfo {
 			info.KeysURL = "https://codeberg.org/user/settings/keys"
 			info.TokenURL = "https://codeberg.org/user/settings/applications"
 		}
-		if acc.Platform.Domain != "" {
-			info.Host = acc.Platform.Domain
+		if domain := git.NormalizeHost(acc.Platform.Domain); domain != "" {
+			info.Host = domain
+			base := "https://" + domain
+			switch acc.Platform.Type {
+			case "gitlab":
+				info.KeysURL = base + "/-/profile/keys"
+				info.TokenURL = base + "/-/profile/personal_access_tokens"
+			case "gitea", "codeberg":
+				info.KeysURL = base + "/user/settings/keys"
+				info.TokenURL = base + "/user/settings/applications"
+			default:
+				info.KeysURL, info.TokenURL = base, base
+			}
+		} else if acc.Platform.Type == "gitea" || acc.Platform.Type == "other" {
+			info.KeysURL, info.TokenURL = "your server's settings page", "your server's settings page"
 		}
 	}
 
@@ -113,7 +126,7 @@ func TestAccountSSH(acc *config.Account, showDetails bool) bool {
 	// Fix permissions for ALL SSH keys
 	fixedCount, _ := ssh.FixAllKeyPermissions()
 	if fixedCount > 0 && showDetails {
-		ui.ShowSuccess(fmt.Sprintf("✓ Fixed permissions for %d SSH key(s)", fixedCount))
+		ui.ShowSuccess(fmt.Sprintf("Fixed permissions for %d SSH key(s)", fixedCount))
 	}
 
 	if showDetails {
@@ -128,14 +141,14 @@ func TestAccountSSH(acc *config.Account, showDetails bool) bool {
 
 	ok, msg, _ := ssh.TestConnectionWithKey(platform.Host, expandedPath)
 	if ok {
-		spinner.StopWithSuccess("✓ SSH connection test passed!")
+		spinner.StopWithSuccess("SSH connection test passed!")
 		if showDetails {
 			ui.ShowSuccess(fmt.Sprintf("Authenticated successfully to %s", platform.Host))
 		}
 		return true
 	}
 
-	spinner.StopWithError("✗ SSH connection test failed!")
+	spinner.StopWithError("SSH connection test failed!")
 
 	exitStatus = 1
 	if showDetails {
@@ -170,14 +183,14 @@ func TestAccountToken(acc *config.Account, showDetails bool) bool {
 	}
 	ok, msg, _ := git.TestTokenAuthForPlatform(platform.Type, domain, apiURL, acc.Token.Username, acc.Token.Token)
 	if ok {
-		spinner.StopWithSuccess("✓ Token authentication test passed!")
+		spinner.StopWithSuccess("Token authentication test passed!")
 		if showDetails {
 			ui.ShowInfo(fmt.Sprintf("Successfully authenticated as %s", acc.Token.Username))
 		}
 		return true
 	}
 
-	spinner.StopWithError("✗ Token authentication failed!")
+	spinner.StopWithError("Token authentication failed!")
 
 	exitStatus = 1
 	if showDetails {
@@ -185,9 +198,9 @@ func TestAccountToken(acc *config.Account, showDetails bool) bool {
 		ui.ShowInfo("• Token has not expired")
 		ui.ShowInfo("• Token has correct permissions (repo access)")
 		ui.ShowInfo("• Username is correct")
-		ui.ShowInfo(fmt.Sprintf("\nCreate a new token at: %s", platform.TokenURL))
+		ui.ShowInfo(fmt.Sprintf("Create a new token at: %s", platform.TokenURL))
 		if msg != "" {
-			fmt.Println(ui.Muted(fmt.Sprintf("\nDetails: %s", msg)))
+			fmt.Println(ui.Muted(fmt.Sprintf("Details: %s", msg)))
 		}
 	}
 	return false
@@ -207,7 +220,7 @@ func TestSSHKeyDirect(keyPath, host string, showDetails bool) bool {
 	// Fix permissions for ALL SSH keys
 	fixedCount, _ := ssh.FixAllKeyPermissions()
 	if fixedCount > 0 && showDetails {
-		ui.ShowSuccess(fmt.Sprintf("✓ Fixed permissions for %d SSH key(s)", fixedCount))
+		ui.ShowSuccess(fmt.Sprintf("Fixed permissions for %d SSH key(s)", fixedCount))
 	}
 
 	if showDetails {
@@ -222,14 +235,14 @@ func TestSSHKeyDirect(keyPath, host string, showDetails bool) bool {
 
 	ok, msg, _ := ssh.TestConnectionWithKey(host, expandedPath)
 	if ok {
-		spinner.StopWithSuccess("✓ SSH connection test passed!")
+		spinner.StopWithSuccess("SSH connection test passed!")
 		if showDetails {
 			ui.ShowSuccess(fmt.Sprintf("Authenticated successfully to %s", host))
 		}
 		return true
 	}
 
-	spinner.StopWithError("✗ SSH connection test failed!")
+	spinner.StopWithError("SSH connection test failed!")
 
 	exitStatus = 1
 	if showDetails {

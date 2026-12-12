@@ -3,9 +3,11 @@ package download
 import (
 	"encoding/json"
 	"fmt"
+	"golang.org/x/term"
 	"io"
 	"net/http"
 	neturl "net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -250,19 +252,26 @@ func GitRelease(url string, opts ReleaseOptions) error {
 		return nil
 	}
 
-	// Select asset
-	choice := ui.Prompt("Select asset to download (number or 'all')")
-	if choice == "" {
-		return nil
-	}
-
 	var toDownload []struct {
 		Name               string `json:"name"`
 		Size               int64  `json:"size"`
 		BrowserDownloadURL string `json:"browser_download_url"`
 	}
 
-	if choice == "all" {
+	// An --asset filter already says what to fetch; otherwise ask
+	choice := "all"
+	if opts.Asset == "" {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return fmt.Errorf("choose assets with --asset <filter> (or --list to only list them); no terminal to ask")
+		}
+		choice = strings.TrimSpace(ui.Prompt("Select asset to download (number or 'all')"))
+		if choice == "" {
+			ui.ShowInfo("Nothing selected")
+			return nil
+		}
+	}
+
+	if strings.EqualFold(choice, "all") {
 		toDownload = assets
 	} else {
 		var idx int
@@ -297,6 +306,7 @@ func GitRelease(url string, opts ReleaseOptions) error {
 
 var (
 	githubBlobPattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)`)
+	githubRawPattern  = regexp.MustCompile(`^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$`)
 	githubTreePattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/tree/([^/]+)(?:/(.*))?`)
 	githubRepoPattern = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)`)
 	gitlabBlobPattern = regexp.MustCompile(`gitlab\.com/([^/]+)/([^/]+)/-/blob/([^/]+)/(.+)`)
@@ -316,6 +326,16 @@ func parseGitURL(rawURL string) (*ParsedGitURL, error) {
 
 	// GitHub patterns
 	if matches := githubBlobPattern.FindStringSubmatch(url); matches != nil {
+		parsed.Platform = "github"
+		parsed.Owner = matches[1]
+		parsed.Repo = matches[2]
+		parsed.Branch = matches[3]
+		parsed.FilePath = matches[4]
+		parsed.IsDirectory = false
+		return parsed, nil
+	}
+
+	if matches := githubRawPattern.FindStringSubmatch(url); matches != nil {
 		parsed.Platform = "github"
 		parsed.Owner = matches[1]
 		parsed.Repo = matches[2]
@@ -364,7 +384,7 @@ func parseGitURL(rawURL string) (*ParsedGitURL, error) {
 		return parsed, nil
 	}
 
-	return nil, fmt.Errorf("unsupported URL format: %s", rawURL)
+	return nil, fmt.Errorf("unsupported URL format: %s (expected https://github.com/<owner>/<repo>[/blob|tree/<ref>/<path>], https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path> or https://gitlab.com/<group>/<project>/-/blob|tree/<ref>/<path>)", rawURL)
 }
 
 // toRawURL converts a parsed URL to raw download URL

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -46,8 +47,17 @@ func NewGitHubClient() *GitHubClient {
 		HTTPClient: &http.Client{
 			Timeout: defaultTimeout,
 		},
-		BaseURL: defaultGitHubAPI,
+		BaseURL: apiBaseURL(),
 	}
+}
+
+// apiBaseURL is the GitHub API root. GHOX_GITHUB_API overrides it (GitHub
+// Enterprise mirrors, or a local server for testing the updater).
+func apiBaseURL() string {
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("GHOX_GITHUB_API")), "/"); v != "" {
+		return v
+	}
+	return defaultGitHubAPI
 }
 
 // GetLatestRelease fetches the latest release from GitHub

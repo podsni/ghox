@@ -1,6 +1,8 @@
 #!/bin/bash
 # GHOX Installer Script
 # Usage: curl -sSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh | bash
+# Options: GHOX_VERSION=v0.2.0 (pin a release), GHOX_INSTALL_DIR=~/.local/bin (install location)
+#   e.g. curl -sSL .../install.sh | GHOX_VERSION=v0.2.0 bash
 
 set -e
 
@@ -159,7 +161,7 @@ download_and_install() {
 
 verify_installation() {
     if command -v ghox &> /dev/null; then
-        local installed_version=$(ghox --version 2>/dev/null || echo "unknown")
+        local installed_version=$("${INSTALL_DIR}/${BINARY_NAME}" --version 2>/dev/null || echo "unknown")
         success "GHOX installed successfully!"
         echo ""
         echo "  Version: ${installed_version}"
@@ -187,7 +189,7 @@ main() {
 
     info "Detected OS: ${os}, Architecture: ${arch}"
     
-    local version=${1:-$(get_latest_version)}
+    local version=${1:-${GHOX_VERSION:-$(get_latest_version)}}
     if [ -z "$version" ]; then
         error "Could not determine latest version"
     fi

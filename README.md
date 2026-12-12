@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.sh
 iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
 ```
 
-Both installers verify the archive against `checksums.txt` from the release. Set `GHOX_INSTALL_DIR` to change the install location (default: `/usr/local/bin`, falling back to `~/.local/bin` without sudo; `%LOCALAPPDATA%\ghox` on Windows, which is added to your user PATH).
+Both installers verify the archive against `checksums.txt` from the release. Set `GHOX_VERSION` (e.g. `v0.2.0`) to pin a release and `GHOX_INSTALL_DIR` to change the install location (default: `/usr/local/bin`, falling back to `~/.local/bin` without sudo; `%LOCALAPPDATA%\ghox` on Windows, which is added to your user PATH).
 
 ### Manual Download
 
@@ -95,7 +95,12 @@ ghox update
 
 # Check for updates without installing
 ghox update --check
+
+# Go back to the version before the last update
+ghox update --rollback
 ```
+
+`GHOX_GITHUB_API` overrides the GitHub API root used by `ghox update` (for a mirror or for testing).
 
 ### Uninstall
 
@@ -175,11 +180,13 @@ ghox              # Start interactive menu
 ```bash
 ghox list         # List all accounts
 ghox status       # Show current repo status
-ghox switch       # Switch account for current repo
+ghox switch       # Switch account for current repo (interactive)
 ghox switch work  # Switch to specific account
-ghox add          # Add new account
-ghox edit         # Edit account
-ghox remove       # Remove account
+ghox switch work --method token   # Pick the auth method (ssh|token)
+ghox switch lab --force           # Allow changing the remote's host (e.g. github.com -> gitlab.lab.io)
+ghox add          # Add new account (self-hosted GitLab/Gitea domains, optional key generation)
+ghox edit [name]  # Edit account (name, identity, domain, SSH key, token)
+ghox remove [name] [-y]  # Remove account (also drops its stored token)
 ghox health       # Check health of all accounts
 ghox log          # View activity log
 ```
@@ -187,14 +194,21 @@ ghox log          # View activity log
 ### SSH Management
 ```bash
 ghox ssh              # SSH management menu
-ghox ssh generate     # Generate new SSH key
-ghox ssh import       # Import existing SSH key
+ghox ssh generate [account]           # Generate a key for an account and print the public key
+ghox ssh import [account] [key-file]  # Copy an existing private key into ~/.ssh
 ghox ssh test         # Test SSH connection
 ghox ssh global       # Switch SSH globally
 ghox ssh list         # List SSH keys
 ghox global-ssh       # Quick switch SSH globally
-ghox test             # Test connection (SSH/Token)
+ghox test [account]   # Test connection (SSH/Token); with a name, tests every configured method
 ```
+
+**How switching works:** an SSH switch pins the account's key for that repository only
+(`core.sshCommand = ssh -i <key> -o IdentitiesOnly=yes`), so other repositories on the same host keep
+their own keys and `~/.ssh/config` is not rewritten. A token switch stores the token in `~/.git-credentials`
+and points the repository's `credential.helper` at it. Identity (`user.name`/`user.email`) is set per
+repository; values the account doesn't define are cleared so the previous account's identity doesn't linger.
+`ghox global-ssh` is the explicit way to change the default key for a host in `~/.ssh/config`.
 
 ### Download (dlx)
 ```bash
@@ -202,14 +216,19 @@ ghox test             # Test connection (SSH/Token)
 ghox dlx https://example.com/file.zip
 ghox dlx -o myfile.zip https://example.com/file.zip
 ghox dlx -d ./downloads https://example.com/file.zip
+# The name comes from Content-Disposition, then the final URL after redirects;
+# existing files are kept unless -w/--overwrite is given
 
 # Download from Git repository
 ghox dlx file https://github.com/user/repo/blob/main/README.md
+ghox dlx file https://raw.githubusercontent.com/user/repo/main/README.md
 ghox dlx dir https://github.com/user/repo/tree/main/src
-ghox dlx release https://github.com/user/repo
+ghox dlx release https://github.com/user/repo          # pick an asset interactively
+ghox dlx release https://github.com/user/repo -a linux # download every matching asset, no prompt
+ghox dlx release https://github.com/user/repo -l       # list assets only
 
 # Download from URL list
-ghox dlx list urls.txt
+ghox dlx list urls.txt -d ./downloads   # one URL per line, # comments allowed
 ```
 
 ### Git Shortcuts

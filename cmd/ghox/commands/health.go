@@ -68,7 +68,7 @@ func runHealthCheck() {
 
 		fmt.Printf("\n%s %s %s (%s)\n", ui.Primary("Checking:"), acc.Name, platform.Icon, platform.Name)
 
-		accountHealthy := true
+		passed, failed := 0, 0
 		status := config.HealthStatus{AccountName: acc.Name, LastChecked: checkedAt}
 
 		if acc.SSH != nil {
@@ -83,11 +83,12 @@ func runHealthCheck() {
 				status.SshError = msg
 			}
 			if ok {
+				passed++
 				spinner.StopWithSuccess(fmt.Sprintf("  SSH: %s", msg))
 			} else {
 				spinner.StopWithError(fmt.Sprintf("  SSH: %s", msg))
 				exitStatus = 1
-				accountHealthy = false
+				failed++
 			}
 		}
 
@@ -105,21 +106,27 @@ func runHealthCheck() {
 				status.TokenError = msg
 			}
 			if ok {
+				passed++
 				spinner.StopWithSuccess(fmt.Sprintf("  Token: %s", msg))
 			} else {
 				spinner.StopWithError(fmt.Sprintf("  Token: %s", msg))
 				exitStatus = 1
-				accountHealthy = false
+				failed++
 			}
 		}
 
 		statuses = append(statuses, status)
 
-		if accountHealthy {
+		// Warning: some auth methods work, some don't. Error: none work.
+		switch {
+		case failed == 0 && passed > 0:
 			healthy++
-		} else if acc.SSH != nil && acc.Token != nil {
+		case failed > 0 && passed > 0:
 			warnings++
-		} else {
+		default:
+			if passed == 0 && failed == 0 {
+				fmt.Println(ui.Muted("  No SSH key or token configured"))
+			}
 			errors++
 		}
 	}
@@ -190,11 +197,12 @@ func runActivityLog() {
 	}
 }
 
-// shortTimestamp trims an RFC3339 timestamp to "2006-01-02T15:04:05"; shorter
-// (hand-edited or corrupt) values are returned as they are instead of panicking.
+// shortTimestamp shows an RFC3339 timestamp (stored in UTC) in local time as
+// "2006-01-02 15:04:05"; other (hand-edited or corrupt) values are returned
+// as they are instead of panicking.
 func shortTimestamp(ts string) string {
-	if len(ts) >= 19 {
-		return ts[:19]
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t.Local().Format("2006-01-02 15:04:05")
 	}
 	return ts
 }

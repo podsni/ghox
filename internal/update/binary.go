@@ -86,18 +86,11 @@ func (m *BinaryManager) Restore() error {
 		return ErrNoBackupAvailable
 	}
 
-	// Copy backup to binary location
-	if err := copyFile(m.BackupPath, m.BinaryPath); err != nil {
+	// Same staged copy + rename as an update: the running binary can't be
+	// overwritten in place ("text file busy" on Linux, locked on Windows)
+	if err := m.Replace(m.BackupPath); err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
 	}
-
-	// Set executable permissions on Unix
-	if runtime.GOOS != "windows" {
-		if err := SetExecutable(m.BinaryPath); err != nil {
-			return fmt.Errorf("%w: failed to set permissions: %v", ErrRestoreFailed, err)
-		}
-	}
-
 	return nil
 }
 

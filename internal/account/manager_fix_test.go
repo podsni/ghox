@@ -97,9 +97,14 @@ func TestSwitchKeepsGitLabSubgroupsInRemote(t *testing.T) {
 	if got := gitConfig(t, repo, "user.name"); got != "Jane Doe" {
 		t.Errorf("user.name = %q", got)
 	}
+	if got := gitConfig(t, repo, "core.sshCommand"); !strings.Contains(got, filepath.ToSlash(keyPath)) {
+		t.Errorf("core.sshCommand = %q, want the account key", got)
+	}
+	// The real host entry must not be rewritten: that would change the key
+	// used by every other repository on gitlab.com
 	sshConfig, _ := os.ReadFile(filepath.Join(home, ".ssh", "config"))
-	if !strings.Contains(string(sshConfig), "Host gitlab.com") || !strings.Contains(string(sshConfig), filepath.ToSlash(keyPath)) {
-		t.Errorf("ssh config not written:\n%s", sshConfig)
+	if strings.Contains(string(sshConfig), "Host gitlab.com") {
+		t.Errorf("per-repo switch rewrote the global host entry:\n%s", sshConfig)
 	}
 	if len(cfg.ActivityLog) != 1 || cfg.ActivityLog[0].RepoPath != "group/sub/repo" {
 		t.Errorf("activity log = %+v", cfg.ActivityLog)

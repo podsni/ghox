@@ -43,7 +43,7 @@ func runUninstall(force, purge, keepConfig, dryRun bool) {
 	preview := svc.GetPreview()
 
 	// Show what will be removed
-	fmt.Println("The following will be removed:")
+	fmt.Println("Uninstall plan:")
 	fmt.Println()
 
 	if svc.BinaryExists() {
@@ -52,11 +52,20 @@ func runUninstall(force, purge, keepConfig, dryRun bool) {
 		fmt.Printf("  Binary: (not found)\n")
 	}
 
-	if svc.ConfigExists() {
-		fmt.Printf("  Config: %s\n", preview.ConfigPath)
-		if preview.LegacyConfig != "" {
-			fmt.Printf("  Legacy Config: %s\n", preview.LegacyConfig)
+	// Config, legacy config and update backups go only with --purge (or
+	// when confirmed interactively)
+	configNote := "(asked before removing; --purge removes, --keep-config keeps)"
+	switch {
+	case purge:
+		configNote = "(removed: --purge)"
+	case keepConfig || force:
+		configNote = "(kept; use --purge to remove)"
+	}
+	for _, p := range preview.FilesToRemove {
+		if p == preview.BinaryPath {
+			continue
 		}
+		fmt.Printf("  Config: %s %s\n", p, ui.Muted(configNote))
 	}
 
 	if preview.PathEntry != "" {

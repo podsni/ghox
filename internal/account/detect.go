@@ -5,15 +5,19 @@ import (
 
 	"github.com/podsni/ghox/internal/config"
 	"github.com/podsni/ghox/internal/git"
+	"github.com/podsni/ghox/internal/platform"
 )
 
-// Scoring weights for active account detection
+// Scoring weights for active account detection (they add up to 100)
 const (
-	ScoreUserName      = 30 // Git user.name match
-	ScoreUserEmail     = 30 // Git user.email match
-	ScoreSSHKey        = 20 // SSH key in use
-	ScorePlatform      = 20 // Platform match
-	MinConfidenceScore = 30 // Minimum score to consider a match
+	ScoreUserEmail     = 35 // git user.email matches
+	ScoreUserName      = 20 // git user.name matches
+	ScoreCredential    = 35 // the repo uses this account's SSH key or token username
+	ScorePlatform      = 10 // remote host is this account's platform/domain
+	MinConfidenceScore = 40 // minimum score to report an account as active
+
+	// Kept for compatibility with older callers
+	ScoreSSHKey = ScoreCredential
 )
 
 // MatchScore represents how well an account matches current context
@@ -22,146 +26,131 @@ type MatchScore struct {
 	Score         int
 	MatchedFields []string
 	IsActive      bool
+	// Ambiguous is set when another account reached the same score
+	Ambiguous bool
 }
 
-// DetectActiveWithScore returns the best matching account with confidence score
+// repoContext is what detection looks at in a repository
+type repoContext struct {
+	userName, userEmail string
+	host                string
+	isSSH               bool
+	sshKey              string // key pinned with core.sshCommand
+	credentialUser      string // username stored for host in .git-credentials
+}
+
+func loadRepoContext(repoPath string) (*repoContext, bool) {
+	if !git.IsGitRepo(repoPath) {
+		return nil, false
+	}
+	userName, userEmail, _ := git.GetCurrentUser(repoPath)
+	remoteURL, _ := git.GetRemoteURL("origin", repoPath)
+	if userName == "" && userEmail == "" && remoteURL == "" {
+		return nil, false
+	}
+
+	ctx := &repoContext{
+		userName:  userName,
+		userEmail: userEmail,
+		isSSH:     strings.HasPrefix(remoteURL, "git@") || strings.HasPrefix(remoteURL, "ssh://"),
+	}
+	if info, err := git.ParseURL(remoteURL); err == nil && info != nil {
+		ctx.host = strings.ToLower(info.Host)
+	}
+	if ctx.isSSH {
+		if key := git.KeyFromSSHCommand(git.GetLocalConfig("core.sshCommand", repoPath)); key != "" {
+			ctx.sshKey = platform.NormalizePath(key)
+		}
+	} else if ctx.host != "" {
+		ctx.credentialUser = git.CredentialUsername(ctx.host)
+	}
+	return ctx, true
+}
+
+// accountHost returns the host an account talks to
+func accountHost(acc config.Account) string {
+	platformType, domain := PlatformGitHub, ""
+	if acc.Platform != nil {
+		if acc.Platform.Type != "" {
+			platformType = acc.Platform.Type
+		}
+		domain = acc.Platform.Domain
+	}
+	host := strings.ToLower(git.GetPlatformSSHHost(platformType, domain))
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		host = host[:i] // remote hosts are compared without port
+	}
+	return host
+}
+
+// scoreAccount scores one account against the repository context
+func scoreAccount(acc config.Account, ctx *repoContext) MatchScore {
+	s := MatchScore{AccountName: acc.Name}
+	add := func(points int, field string) {
+		s.Score += points
+		s.MatchedFields = append(s.MatchedFields, field)
+	}
+
+	if acc.GitEmail != "" && strings.EqualFold(acc.GitEmail, ctx.userEmail) {
+		add(ScoreUserEmail, "user.email")
+	}
+	if acc.GitUserName != "" && strings.EqualFold(acc.GitUserName, ctx.userName) {
+		add(ScoreUserName, "user.name")
+	}
+
+	switch {
+	case ctx.isSSH && acc.SSH != nil && ctx.sshKey != "" &&
+		platform.NormalizePath(acc.SSH.KeyPath) == ctx.sshKey:
+		add(ScoreCredential, "ssh key")
+	case !ctx.isSSH && acc.Token != nil && ctx.credentialUser != "" &&
+		strings.EqualFold(acc.Token.Username, ctx.credentialUser):
+		add(ScoreCredential, "token")
+	}
+
+	if ctx.host != "" && accountHost(acc) == ctx.host {
+		add(ScorePlatform, "platform")
+	}
+	return s
+}
+
+// DetectActiveWithScore returns the best matching account with confidence
+// score. Only identity and credential evidence can make an account active:
+// matching the platform alone (or using SSH at all) is not enough.
 func (m *Manager) DetectActiveWithScore(repoPath string) (*MatchScore, error) {
 	if repoPath == "" {
 		repoPath = "."
 	}
-
-	// Check if we're in a git repository
-	if !git.IsGitRepo(repoPath) {
+	ctx, ok := loadRepoContext(repoPath)
+	if !ok {
 		return nil, nil
 	}
 
-	// Get current git user and remote info
-	userName, userEmail, _ := git.GetCurrentUser(repoPath)
-	remoteURL, _ := git.GetRemoteURL("origin", repoPath)
-
-	if userName == "" && userEmail == "" && remoteURL == "" {
-		return nil, nil
-	}
-
-	// Determine auth type and platform from remote URL
-	isSSH := strings.HasPrefix(remoteURL, "git@") || strings.HasPrefix(remoteURL, "ssh://")
-	detectedPlatform := DetectPlatformFromURL(remoteURL)
-
-	var bestMatch *MatchScore
-
-	for _, account := range m.cfg.Accounts {
-		score := 0
-		matchedFields := []string{}
-
-		// Check git user.name match (30 points)
-		if account.GitUserName != "" && userName != "" {
-			if strings.EqualFold(account.GitUserName, userName) {
-				score += ScoreUserName
-				matchedFields = append(matchedFields, "user.name")
-			}
+	var best *MatchScore
+	for _, acc := range m.cfg.Accounts {
+		s := scoreAccount(acc, ctx)
+		if s.Score < MinConfidenceScore {
+			continue
 		}
-
-		// Check git user.email match (30 points)
-		if account.GitEmail != "" && userEmail != "" {
-			if strings.EqualFold(account.GitEmail, userEmail) {
-				score += ScoreUserEmail
-				matchedFields = append(matchedFields, "user.email")
-			}
-		}
-
-		// Check SSH key in use (20 points)
-		if isSSH && account.SSH != nil {
-			score += ScoreSSHKey
-			matchedFields = append(matchedFields, "ssh")
-		} else if !isSSH && account.Token != nil {
-			score += ScoreSSHKey
-			matchedFields = append(matchedFields, "token")
-		}
-
-		// Check platform match (20 points)
-		accPlatform := PlatformGitHub
-		if account.Platform != nil && account.Platform.Type != "" {
-			accPlatform = account.Platform.Type
-		}
-		if strings.EqualFold(accPlatform, detectedPlatform) {
-			score += ScorePlatform
-			matchedFields = append(matchedFields, "platform")
-		}
-
-		// Update best match if this score is higher
-		if score >= MinConfidenceScore && (bestMatch == nil || score > bestMatch.Score) {
-			bestMatch = &MatchScore{
-				AccountName:   account.Name,
-				Score:         score,
-				MatchedFields: matchedFields,
-				IsActive:      true,
-			}
+		switch {
+		case best == nil || s.Score > best.Score:
+			copied := s
+			copied.IsActive = true
+			best = &copied
+		case s.Score == best.Score:
+			best.Ambiguous = true
 		}
 	}
-
-	return bestMatch, nil
+	return best, nil
 }
 
-// DetectActive detects the currently active account for a repository
+// DetectActive detects the currently active account for a repository.
+// It returns "" when no account (or more than one, equally) matches.
 func (m *Manager) DetectActive(repoPath string) (string, error) {
-	if repoPath == "" {
-		repoPath = "."
+	best, err := m.DetectActiveWithScore(repoPath)
+	if err != nil || best == nil || best.Ambiguous {
+		return "", err
 	}
-
-	// Check if we're in a git repository
-	if !git.IsGitRepo(repoPath) {
-		return "", nil
-	}
-
-	// Get current git user and remote info
-	userName, userEmail, _ := git.GetCurrentUser(repoPath)
-	remoteURL, _ := git.GetRemoteURL("origin", repoPath)
-
-	if userName == "" && userEmail == "" && remoteURL == "" {
-		return "", nil
-	}
-
-	// Determine auth type from remote URL
-	isSSH := strings.HasPrefix(remoteURL, "git@") || strings.HasPrefix(remoteURL, "ssh://")
-
-	// Try to match account based on git identity and remote URL
-	for _, account := range m.cfg.Accounts {
-		matches := 0
-		totalChecks := 0
-
-		// Check git identity match
-		if account.GitUserName != "" {
-			totalChecks++
-			if strings.EqualFold(userName, account.GitUserName) {
-				matches++
-			}
-		}
-
-		if account.GitEmail != "" {
-			totalChecks++
-			if strings.EqualFold(userEmail, account.GitEmail) {
-				matches++
-			}
-		}
-
-		// Check remote URL type match (SSH vs HTTPS)
-		totalChecks++
-		if isSSH && account.SSH != nil {
-			matches++
-		} else if !isSSH && account.Token != nil {
-			matches++
-		}
-
-		// If we have matches and they represent a significant portion
-		if matches > 0 && totalChecks > 0 {
-			threshold := (totalChecks + 1) / 2 // Ceiling division
-			if matches >= threshold {
-				return account.Name, nil
-			}
-		}
-	}
-
-	return "", nil
+	return best.AccountName, nil
 }
 
 // DetectActiveAccount is a convenience function

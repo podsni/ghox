@@ -1,5 +1,6 @@
 # GHOX Installer Script for Windows
 # Usage: iwr -useb https://raw.githubusercontent.com/podsni/ghox/main/scripts/install.ps1 | iex
+# Options: $env:GHOX_VERSION (e.g. "v0.2.0"), $env:GHOX_INSTALL_DIR (default %LOCALAPPDATA%\ghox)
 
 $ErrorActionPreference = "Stop"
 # Invoke-WebRequest is very slow with the progress bar on Windows PowerShell 5.1
@@ -124,7 +125,7 @@ function Install-Ghox {
         Write-Info "Extracting..."
         Expand-Archive -Path $zipPath -DestinationPath $tempDir -Force
         
-        # Binary name from goreleaser is just "ghox.exe"
+        # Release zips hold ghox.exe at the top level (scripts/build-release.sh)
         $binary = Join-Path $tempDir "ghox.exe"
         
         if (-not (Test-Path $binary)) {
@@ -166,6 +167,7 @@ function Test-Installation {
     $ghoxPath = Join-Path $InstallDir $BinaryName
     if (Test-Path $ghoxPath) {
         Write-Success "GHOX installed successfully!"
+        try { Write-Info ("Installed version: " + (& $ghoxPath --version)) } catch { }
         Write-Host ""
         Write-Host "  Location: $ghoxPath" -ForegroundColor White
         Write-Host ""
@@ -203,5 +205,7 @@ function Main {
     Test-Installation
 }
 
-# Run main
-Main -Version $args[0]
+# Run main. Pin a version with an argument or $env:GHOX_VERSION:
+#   $env:GHOX_VERSION = "v0.2.0"; iwr -useb .../install.ps1 | iex
+$requested = if ($args.Count -gt 0 -and $args[0]) { $args[0] } else { $env:GHOX_VERSION }
+Main -Version $requested

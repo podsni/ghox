@@ -145,6 +145,13 @@ func GetAccountHealth(account config.Account, healthStatus *config.HealthStatus)
 	// Use cached health status if available
 	if healthStatus != nil {
 		indicators.TokenValid = healthStatus.TokenValid
+		// The last connection test wins over the local key-file check,
+		// unless the key file itself is missing or broken now
+		if healthStatus.SshValid != nil && account.SSH != nil &&
+			(indicators.SSHKeyValid == nil || *indicators.SSHKeyValid) {
+			v := *healthStatus.SshValid
+			indicators.SSHKeyValid = &v
+		}
 
 		// Parse last checked time
 		if healthStatus.LastChecked != "" {

@@ -57,26 +57,49 @@ func RenderAccountTable(accounts []config.Account, activeAccount string, healthS
 
 	var sb strings.Builder
 
-	// Render header
-	sb.WriteString(renderTableHeader())
-	sb.WriteString("\n")
-
-	// Render rows
-	for _, acc := range accounts {
-		isActive := strings.EqualFold(acc.Name, activeAccount)
+	rows := make([]AccountTableRow, len(accounts))
+	active := make([]bool, len(accounts))
+	for i, acc := range accounts {
+		active[i] = strings.EqualFold(acc.Name, activeAccount)
 
 		// Get health status
 		var healthStatus *config.HealthStatus
 		if healthStatuses != nil {
 			healthStatus = healthStatuses[acc.Name]
 		}
+		rows[i] = buildAccountRow(acc, active[i], healthStatus)
+	}
 
-		row := buildAccountRow(acc, isActive, healthStatus)
-		sb.WriteString(renderTableRow(row, isActive))
+	// Columns grow to fit their widest cell (e.g. a long self-hosted domain)
+	widths := tableWidths{
+		colWidthStatus, colWidthName, colWidthPlatform, colWidthIdentity, colWidthAuth, colWidthHealth,
+	}
+	for _, r := range rows {
+		for c, cell := range []string{r.Status, r.Name, r.Platform, r.GitIdentity, r.AuthMethods, r.Health} {
+			if c == 3 {
+				continue // identity is truncated instead
+			}
+			if w := visibleLength(cell) + 2; w > widths[c] {
+				widths[c] = w
+			}
+		}
+	}
+
+	sb.WriteString(renderTableHeaderWidths(widths))
+	sb.WriteString("\n")
+	for i, r := range rows {
+		sb.WriteString(renderTableRowWidths(r, active[i], widths))
 		sb.WriteString("\n")
 	}
 
 	return sb.String()
+}
+
+// tableWidths holds the width of each column (status, name, platform, identity, auth, health)
+type tableWidths [6]int
+
+var defaultTableWidths = tableWidths{
+	colWidthStatus, colWidthName, colWidthPlatform, colWidthIdentity, colWidthAuth, colWidthHealth,
 }
 
 // RenderEmptyAccountList returns message for empty account list
@@ -144,13 +167,17 @@ func buildAccountRow(acc config.Account, isActive bool, healthStatus *config.Hea
 
 // renderTableHeader renders the table header
 func renderTableHeader() string {
+	return renderTableHeaderWidths(defaultTableWidths)
+}
+
+func renderTableHeaderWidths(w tableWidths) string {
 	headers := []string{
-		padRight("STATUS", colWidthStatus),
-		padRight("NAME", colWidthName),
-		padRight("PLATFORM", colWidthPlatform),
-		padRight("GIT IDENTITY", colWidthIdentity),
-		padRight("AUTH", colWidthAuth),
-		padRight("HEALTH", colWidthHealth),
+		padRight("STATUS", w[0]),
+		padRight("NAME", w[1]),
+		padRight("PLATFORM", w[2]),
+		padRight("GIT IDENTITY", w[3]),
+		padRight("AUTH", w[4]),
+		padRight("HEALTH", w[5]),
 	}
 
 	headerLine := strings.Join(headers, "")
@@ -159,13 +186,17 @@ func renderTableHeader() string {
 
 // renderTableRow renders a single table row
 func renderTableRow(row AccountTableRow, isActive bool) string {
+	return renderTableRowWidths(row, isActive, defaultTableWidths)
+}
+
+func renderTableRowWidths(row AccountTableRow, isActive bool, w tableWidths) string {
 	cells := []string{
-		padRight(row.Status, colWidthStatus),
-		padRight(row.Name, colWidthName),
-		padRight(row.Platform, colWidthPlatform),
-		padRight(truncate(row.GitIdentity, colWidthIdentity-2), colWidthIdentity),
-		padRight(row.AuthMethods, colWidthAuth),
-		padRight(row.Health, colWidthHealth),
+		padRight(row.Status, w[0]),
+		padRight(row.Name, w[1]),
+		padRight(row.Platform, w[2]),
+		padRight(truncate(row.GitIdentity, w[3]-2), w[3]),
+		padRight(row.AuthMethods, w[4]),
+		padRight(row.Health, w[5]),
 	}
 
 	rowLine := strings.Join(cells, "")
@@ -200,24 +231,9 @@ func truncate(s string, maxLen int) string {
 }
 
 // visibleLength returns the visible length of a string (excluding ANSI codes)
+// (terminal cells: emoji and other wide characters count as two)
 func visibleLength(s string) int {
-	// Simple implementation - count runes excluding ANSI escape sequences
-	inEscape := false
-	length := 0
-	for _, r := range s {
-		if r == '\x1b' {
-			inEscape = true
-			continue
-		}
-		if inEscape {
-			if r == 'm' {
-				inEscape = false
-			}
-			continue
-		}
-		length++
-	}
-	return length
+	return lipgloss.Width(s)
 }
 
 // RenderAccountSummary renders a summary line for accounts

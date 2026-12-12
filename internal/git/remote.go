@@ -230,9 +230,64 @@ func GetPlatformURLConfig(platform string) PlatformURLConfig {
 	return platformURLConfigs["other"]
 }
 
+// NormalizeHost turns what a user may type as a "domain" into a bare host
+// (optionally with :port): "https://Git.Example.org/" -> "git.example.org",
+// "git@git.example.org:2222" -> "git.example.org:2222".
+func NormalizeHost(input string) string {
+	h := strings.TrimSpace(input)
+	if i := strings.Index(h, "://"); i >= 0 {
+		h = h[i+3:]
+	}
+	if i := strings.IndexAny(h, "/?#"); i >= 0 {
+		h = h[:i]
+	}
+	if i := strings.LastIndex(h, "@"); i >= 0 {
+		h = h[i+1:]
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	return strings.TrimSuffix(h, ":")
+}
+
+// HostWithoutPort strips a ":port" suffix from a host
+func HostWithoutPort(host string) string {
+	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
+		return host[:i]
+	}
+	return host
+}
+
+// ValidateHost reports whether a normalized host looks like a usable hostname
+func ValidateHost(host string) error {
+	if host == "" {
+		return fmt.Errorf("domain is empty")
+	}
+	name, port := host, ""
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		name, port = host[:i], host[i+1:]
+		if port == "" {
+			return fmt.Errorf("invalid port in %q", host)
+		}
+		for _, c := range port {
+			if c < '0' || c > '9' {
+				return fmt.Errorf("invalid port in %q", host)
+			}
+		}
+	}
+	if name == "" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid domain %q", host)
+	}
+	for _, c := range name {
+		if !(c == '.' || c == '-' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return fmt.Errorf("invalid character %q in domain %q", c, host)
+		}
+	}
+	return nil
+}
+
 // BuildRemoteURL builds a remote URL for a given platform
 func BuildRemoteURL(platform, domain, repoPath string, useSSH bool) string {
 	config := GetPlatformURLConfig(platform)
+	domain = NormalizeHost(domain)
 
 	if domain == "" {
 		domain = config.DefaultHost
@@ -247,10 +302,15 @@ func BuildRemoteURL(platform, domain, repoPath string, useSSH bool) string {
 	}
 
 	if useSSH {
+		// scp-like syntax (git@host:path) cannot carry a port
+		if strings.Contains(domain, ":") {
+			return fmt.Sprintf("ssh://git@%s/%s", domain, repoPath)
+		}
 		return fmt.Sprintf(config.SSHFormat, domain, repoPath)
 	}
 
-	return fmt.Sprintf(config.HTTPSFormat, domain, repoPath)
+	// A port in the domain is the SSH port; HTTPS uses the default port
+	return fmt.Sprintf(config.HTTPSFormat, HostWithoutPort(domain), repoPath)
 }
 
 // BuildSSHRemoteURL builds an SSH remote URL for a platform
@@ -279,7 +339,7 @@ func WithGitSuffix(repoPath string) string {
 
 // GetPlatformSSHHost returns the SSH/HTTPS host for a platform
 func GetPlatformSSHHost(platform, domain string) string {
-	if domain != "" {
+	if domain = NormalizeHost(domain); domain != "" {
 		return domain
 	}
 

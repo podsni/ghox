@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"os"
+
 	"fmt"
+	"golang.org/x/term"
 	"sync"
 	"time"
 )
@@ -35,6 +38,12 @@ func (s *Spinner) Start() {
 	s.running = true
 	s.mu.Unlock()
 
+	// Redirected output (logs, CI, pipes) gets no animation frames or
+	// cursor escape codes
+	if !spinnerAnimates() {
+		return
+	}
+
 	go func() {
 		ticker := time.NewTicker(80 * time.Millisecond)
 		defer ticker.Stop()
@@ -67,10 +76,24 @@ func (s *Spinner) Stop() {
 	s.running = false
 	s.mu.Unlock()
 
+	if !spinnerAnimates() {
+		return
+	}
 	s.done <- true
 
 	// Clear the spinner line
 	fmt.Print("\r\033[K")
+}
+
+// spinnerAnimates reports whether stdout is a terminal
+func spinnerAnimates() bool {
+	return IsTerminal()
+}
+
+// IsTerminal reports whether stdout is a terminal (not a pipe or file), i.e.
+// whether animations and in-place progress lines make sense
+func IsTerminal() bool {
+	return term.IsTerminal(int(os.Stdout.Fd()))
 }
 
 // StopWithMessage stops the spinner and displays a final message
@@ -109,4 +132,10 @@ func WithSpinner(message string, fn func() error) error {
 		spinner.Stop()
 	}
 	return err
+}
+
+// StdinIsTerminal reports whether stdin is a terminal, i.e. whether the user
+// can answer a prompt
+func StdinIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }

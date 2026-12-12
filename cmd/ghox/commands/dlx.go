@@ -136,7 +136,7 @@ func newDlxReleaseCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringP("version", "v", "", "Release version/tag (default: latest)")
-	cmd.Flags().StringP("asset", "a", "", "Asset name filter")
+	cmd.Flags().StringP("asset", "a", "", "Download every asset whose name contains this text (no prompt)")
 	cmd.Flags().StringP("dir", "d", "", "Output directory")
 	cmd.Flags().BoolP("list", "l", false, "List assets only")
 
@@ -144,19 +144,26 @@ func newDlxReleaseCmd() *cobra.Command {
 }
 
 func newDlxListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list [file]",
-		Short: "Download files from a URL list file",
-		Args:  cobra.ExactArgs(1),
+	cmd := &cobra.Command{
+		Use:     "list [file]",
+		Short:   "Download files from a URL list file",
+		Long:    "Download every URL in a text file (one per line; empty lines and lines starting with # are skipped).",
+		Example: "  ghox dlx list urls.txt -d downloads",
+		Args:    cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			if err := downloadFromFileList(args[0]); err != nil {
+			outputDir, _ := cmd.Flags().GetString("dir")
+			overwrite, _ := cmd.Flags().GetBool("overwrite")
+			if err := downloadFromFileList(args[0], outputDir, overwrite); err != nil {
 				showFailure(err.Error())
 			}
 		},
 	}
+	cmd.Flags().StringP("dir", "d", "", "Output directory")
+	cmd.Flags().BoolP("overwrite", "w", false, "Overwrite existing files")
+	return cmd
 }
 
-func downloadFromFileList(filePath string) error {
+func downloadFromFileList(filePath, outputDir string, overwrite bool) error {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to read file list: %w", err)
@@ -177,6 +184,8 @@ func downloadFromFileList(filePath string) error {
 
 	opts := download.DefaultOptions()
 	opts.ShowProgress = true
+	opts.OutputDir = outputDir
+	opts.Overwrite = overwrite
 	return download.Multiple(urls, opts)
 }
 
@@ -310,7 +319,8 @@ func runDownloadFromList() {
 		return
 	}
 
-	if err := downloadFromFileList(filePath); err != nil {
+	outputDir := ui.Prompt("Output directory (optional, press Enter for current)")
+	if err := downloadFromFileList(filePath, outputDir, false); err != nil {
 		showFailure(err.Error())
 	}
 }

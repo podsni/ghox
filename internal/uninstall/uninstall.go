@@ -60,6 +60,10 @@ func NewService() *Service {
 		s.legacyConfigs = append(s.legacyConfigs, platform.GetConfigDir(name))
 	}
 
+	// The binary that is running is the one to remove; the default install
+	// location only matters when ghox runs from elsewhere (e.g. go run)
+	runningExe := runningBinaryPath()
+
 	if platform.IsWindows() {
 		// Windows: %LOCALAPPDATA%\ghox\ghox.exe
 		localAppData := os.Getenv("LOCALAPPDATA")
@@ -75,13 +79,11 @@ func NewService() *Service {
 		s.binaryPath = filepath.Join(s.installDir, binaryName)
 	}
 
-	// Not installed in the default location (e.g. ~/.local/bin or go install):
-	// fall back to the binary that is running right now.
-	if !platform.FileExists(s.binaryPath) {
-		if exe := runningBinaryPath(); exe != "" {
-			s.binaryPath = exe
-			s.installDir = filepath.Dir(exe)
-		}
+	// Installed somewhere else (~/.local/bin, go install, a custom
+	// INSTALL_DIR): the running binary wins, so the right copy is removed
+	if runningExe != "" {
+		s.binaryPath = runningExe
+		s.installDir = filepath.Dir(runningExe)
 	}
 
 	return s

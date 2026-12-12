@@ -175,6 +175,9 @@ func AddGitShortcuts(rootCmd *cobra.Command) {
 		Short: "Set global git user.email",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
+			if !strings.Contains(args[0], "@") {
+				ui.ShowWarning(fmt.Sprintf("'%s' does not look like an email address", args[0]))
+			}
 			if err := git.SetGlobalIdentity("", args[0]); err != nil {
 				showFailure(fmt.Sprintf("Failed: %v", err))
 				return
@@ -254,26 +257,34 @@ func runShove(message string, noConfirm bool) {
 		return
 	}
 
-	// Git add
+	// Git add (the whole work tree, even when run from a subdirectory)
 	ui.ShowInfo("Adding files...")
-	if _, err := shell.Run("git", "add", "."); err != nil {
+	if _, err := shell.Run("git", "add", "-A"); err != nil {
 		showFailure(fmt.Sprintf("Failed to add files: %v", err))
 		return
 	}
 	ui.ShowSuccess("Files added")
 
-	// Git commit
-	ui.ShowInfo(fmt.Sprintf("Committing: %s", message))
-	if _, err := shell.Run("git", "commit", "-m", message); err != nil {
-		showFailure(fmt.Sprintf("Failed to commit: %v", err))
-		return
+	// Git commit (skipped when nothing is staged; unpushed commits still get pushed)
+	if _, err := shell.Run("git", "diff", "--cached", "--quiet"); err == nil {
+		ui.ShowInfo("Nothing new to commit")
+	} else {
+		ui.ShowInfo(fmt.Sprintf("Committing: %s", message))
+		if out, err := shell.Run("git", "commit", "-m", message); err != nil {
+			showFailure(fmt.Sprintf("Failed to commit: %v %s", err, strings.TrimSpace(out)))
+			return
+		}
+		ui.ShowSuccess("Committed successfully")
 	}
-	ui.ShowSuccess("Committed successfully")
 
-	// Push
+	// Push; a branch without upstream gets one so the first push works
+	pushArgs := []string{"push", "origin"}
+	if _, err := shell.Run("git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
+		pushArgs = []string{"push", "-u", "origin", "HEAD"}
+	}
 	if noConfirm || ui.Confirm("Push to origin?") {
 		ui.ShowInfo("Pushing to origin...")
-		if !runGit("push", "origin") {
+		if !runGit(pushArgs...) {
 			showFailure("Failed to push")
 			return
 		}

@@ -222,8 +222,15 @@ func FixAllKeyPermissions() (int, error) {
 
 	fixed := 0
 	for _, key := range keys {
-		// Use ForceFixKeyPermissions for more reliable permission fixing
-		if ForceFixKeyPermissions(key) {
+		info, err := os.Stat(key)
+		if err != nil {
+			continue
+		}
+		// Only count (and touch) keys other users can access
+		if info.Mode().Perm()&0077 == 0 {
+			continue
+		}
+		if err := os.Chmod(key, 0600); err == nil {
 			fixed++
 		}
 	}
@@ -338,6 +345,11 @@ func TestConnectionWithKey(host, keyPath string) (bool, string, error) {
 		args = append(args, "-i", keyPath)
 	}
 
+	// A self-hosted domain may carry a port ("git.example.org:2222")
+	if h, port, found := strings.Cut(host, ":"); found && port != "" {
+		host = h
+		args = append(args, "-p", port)
+	}
 	args = append(args, fmt.Sprintf("git@%s", host))
 
 	output, err := shell.Exec("ssh", args...)
@@ -349,7 +361,12 @@ func TestConnectionWithKey(host, keyPath string) (bool, string, error) {
 	}
 
 	if err != nil {
-		return false, output, err
+		if strings.TrimSpace(output) == "" {
+			// ssh prints nothing at LogLevel=ERROR when the connection is
+			// dropped (firewall, blocked port 22, unreachable host)
+			output = fmt.Sprintf("ssh to %s gave no response (%v); check network access to SSH port %s", host, err, sshPortOf(args))
+		}
+		return false, strings.TrimSpace(output), err
 	}
 
 	return false, output, nil
@@ -495,4 +512,14 @@ func SuggestKeyFilenames(username, label string) []string {
 	}
 
 	return unique
+}
+
+// sshPortOf returns the -p value in args, or "22"
+func sshPortOf(args []string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-p" {
+			return args[i+1]
+		}
+	}
+	return "22"
 }

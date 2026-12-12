@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/podsni/ghox/internal/ui"
 	"github.com/podsni/ghox/internal/update"
@@ -100,11 +101,21 @@ func runUpdate() {
 
 	// Perform update
 	ui.ShowInfo("Downloading update...")
+	showProgress := ui.IsTerminal()
+	var lastDraw time.Time
 	err = updater.Update(release, func(current, total int64) {
-		percent := float64(current) / float64(total) * 100
-		fmt.Printf("\rDownloading: %.1f%% (%d/%d bytes)", percent, current, total)
+		if !showProgress || total <= 0 {
+			return
+		}
+		if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond || current >= total {
+			lastDraw = now
+			percent := float64(current) / float64(total) * 100
+			fmt.Printf("\r\033[KDownloading: %.1f%% (%.1f / %.1f MB)", percent, float64(current)/1048576, float64(total)/1048576)
+		}
 	})
-	fmt.Println() // New line after progress
+	if showProgress {
+		fmt.Println() // New line after progress
+	}
 
 	if err != nil {
 		showFailure(fmt.Sprintf("Update failed: %v", err))
